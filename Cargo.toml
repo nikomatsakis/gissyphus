@@ -1,0 +1,34 @@
+[package]
+name = "gissyphus"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata]
+
+[package.metadata.battery-pack]
+
+[package.metadata.battery-pack.cli-battery-pack]
+features = ["default", "indicators", "search"]
+managed-deps = ["anstream", "anstyle", "anstyle-hyperlink", "anyhow", "clap", "colorchoice-clap", "console", "dialoguer", "human-panic", "ignore", "indicatif", "regex", "snapbox", "supports-hyperlinks", "wild"]
+
+[dependencies]
+anstream = "1.0.0"
+anstyle = "1.0.14"
+anstyle-hyperlink = "1.0.2"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+colorchoice-clap = "1.0.8"
+dialoguer = "0.11"
+human-panic = "2.0.8"
+supports-hyperlinks = "3.2.0"
+wild = "2.2.1"
+console = "0.15"
+ignore = "0.4"
+indicatif = "0.17"
+regex = "1"
+
+[build-dependencies]
+cli-battery-pack = "0.5.1"
+
+[dev-dependencies]
+snapbox = { version = "1.2.1", features = ["cmd", "term-svg"] }

@@ -1,0 +1,5 @@
+[book]
+title = "Gissyphus"
+authors = ["Niko Matsakis"]
+language = "en"
+src = "md"
