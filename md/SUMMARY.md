@@ -6,3 +6,4 @@
 - [Customizing Your Display](./customization.md)
 - [Conversational Interface](./chat.md)
 - [Advanced Patterns](./advanced.md)
+- [Architecture](./arch/README.md)
