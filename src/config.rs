@@ -1,0 +1,90 @@
+use std::path::PathBuf;
+
+use clap::Parser;
+use serde::Deserialize;
+
+#[derive(Parser)]
+#[command(
+    name = "gissyphus",
+    about = "GitHub notification assistant powered by ACP"
+)]
+pub struct Cli {
+    /// ACP agent from the registry (e.g. "claude-code")
+    #[arg(long)]
+    pub agent: Option<String>,
+
+    /// Raw command to spawn as ACP agent (e.g. "kiro-cli acp")
+    #[arg(long)]
+    pub command: Option<String>,
+
+    /// Path to config file
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+}
+
+/// How to launch the agent.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum AgentConfig {
+    Registry { agent: String },
+    Command { command: String },
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        AgentConfig::Registry {
+            agent: "claude-code".to_string(),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Config {
+    /// Agent from the acpr registry.
+    pub agent: Option<String>,
+    /// Raw command to spawn.
+    pub command: Option<String>,
+}
+
+impl Config {
+    pub fn load(cli: &Cli) -> anyhow::Result<AgentConfig> {
+        let path = cli.config.clone().unwrap_or_else(|| {
+            // Prefer ~/.config (common for CLI tools) over platform-specific dirs
+            if let Some(home) = dirs::home_dir() {
+                let xdg = home.join(".config").join("gissyphus").join("config.toml");
+                if xdg.exists() {
+                    return xdg;
+                }
+            }
+            dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("gissyphus")
+                .join("config.toml")
+        });
+
+        let file_config = if path.exists() {
+            let contents = std::fs::read_to_string(&path)?;
+            toml::from_str::<Config>(&contents)?
+        } else {
+            Config::default()
+        };
+
+        // CLI flags take priority over config file
+        let command = cli.command.as_ref().or(file_config.command.as_ref());
+        let agent = cli.agent.as_ref().or(file_config.agent.as_ref());
+
+        // --command takes priority over --agent
+        if let Some(cmd) = command {
+            Ok(AgentConfig::Command {
+                command: cmd.clone(),
+            })
+        } else if let Some(name) = agent {
+            Ok(AgentConfig::Registry {
+                agent: name.clone(),
+            })
+        } else {
+            Ok(AgentConfig::default())
+        }
+    }
+}
