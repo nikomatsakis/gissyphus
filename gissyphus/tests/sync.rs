@@ -338,3 +338,122 @@ async fn show_content_invalid_url_returns_error() {
         .await;
     assert!(result.is_err(), "should error on non-GitHub URL");
 }
+
+#[tokio::test]
+async fn ls_unread_filter() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Fetch events for one thread
+    h.get_thread_detail("github:octocat/Hello-World#123", gh.base_url())
+        .await
+        .unwrap();
+
+    // Mark it read
+    h.run(&["mark-read", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+
+    // --unread should exclude the read thread
+    let out = h.run(&["ls", "--unread"]).await.unwrap();
+    assert!(
+        !out.contains("Hello-World"),
+        "read thread should be excluded: {out}"
+    );
+}
+
+#[tokio::test]
+async fn ls_follow_up_filter() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // No follow-ups set
+    let out = h.run(&["ls", "--follow-up"]).await.unwrap();
+    assert!(
+        out.contains("No threads"),
+        "no follow-ups should mean no results: {out}"
+    );
+
+    // Set follow-up on one thread
+    h.run(&["set-follow-up", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+
+    let out = h.run(&["ls", "--follow-up"]).await.unwrap();
+    assert!(
+        out.contains("Hello-World"),
+        "follow-up thread should appear: {out}"
+    );
+    assert!(
+        !out.contains("Spoon-Knife"),
+        "non-follow-up thread should be excluded: {out}"
+    );
+}
+
+#[tokio::test]
+async fn ls_status_filter() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Both fixtures are "open"
+    let out = h.run(&["ls", "--status", "open"]).await.unwrap();
+    assert!(
+        out.contains("Hello-World"),
+        "open issue should match: {out}"
+    );
+
+    let out = h.run(&["ls", "--status", "merged"]).await.unwrap();
+    assert!(out.contains("No threads"), "no merged threads: {out}");
+}
+
+#[tokio::test]
+async fn ls_reason_filter() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h
+        .run(&["ls", "--reason", "review_requested"])
+        .await
+        .unwrap();
+    assert!(
+        out.contains("Spoon-Knife"),
+        "review_requested should match PR: {out}"
+    );
+    assert!(
+        !out.contains("Hello-World"),
+        "subscribed thread should be excluded: {out}"
+    );
+}
+
+#[tokio::test]
+async fn ls_combined_filters() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Set follow-up on both
+    h.run(&["set-follow-up", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    h.run(&["set-follow-up", "github:octocat/Spoon-Knife#42"])
+        .await
+        .unwrap();
+
+    // Combine --follow-up with --reason
+    let out = h
+        .run(&["ls", "--follow-up", "--reason", "review_requested"])
+        .await
+        .unwrap();
+    assert!(
+        out.contains("Spoon-Knife"),
+        "should match PR with follow-up + review_requested: {out}"
+    );
+    assert!(
+        !out.contains("Hello-World"),
+        "should exclude subscribed thread: {out}"
+    );
+}

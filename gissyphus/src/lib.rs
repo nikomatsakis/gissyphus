@@ -33,9 +33,46 @@ impl Gissyphus {
     pub async fn dispatch(&mut self, cmd: &config::ToolCommand) -> anyhow::Result<String> {
         use config::ToolCommand;
         match cmd {
-            ToolCommand::Ls { scope, since } => {
+            ToolCommand::Ls {
+                scope,
+                since,
+                unread,
+                follow_up,
+                status,
+                label,
+                reason,
+            } => {
                 let items =
                     tools::query_activity(&mut self.db, scope.as_deref(), since.as_deref()).await?;
+
+                // Apply filter flags (AND combination)
+                let items: Vec<_> = items
+                    .into_iter()
+                    .filter(|t| {
+                        if *unread && t.unread_events == 0 {
+                            return false;
+                        }
+                        if *follow_up && !t.has_follow_up {
+                            return false;
+                        }
+                        if let Some(s) = status {
+                            if t.subject_status.as_deref() != Some(s.as_str()) {
+                                return false;
+                            }
+                        }
+                        if let Some(l) = label {
+                            if !t.labels.iter().any(|lab| lab == l) {
+                                return false;
+                            }
+                        }
+                        if let Some(r) = reason {
+                            if t.reason != *r {
+                                return false;
+                            }
+                        }
+                        true
+                    })
+                    .collect();
                 if items.is_empty() {
                     return Ok("No threads.\n".to_string());
                 }

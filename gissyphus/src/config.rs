@@ -70,6 +70,21 @@ pub enum ToolCommand {
         /// Only threads updated after this time (RFC 3339)
         #[arg(long)]
         since: Option<String>,
+        /// Only threads with unread events
+        #[arg(long)]
+        unread: bool,
+        /// Only threads marked for follow-up
+        #[arg(long)]
+        follow_up: bool,
+        /// Filter by subject status (open, closed, merged)
+        #[arg(long)]
+        status: Option<String>,
+        /// Filter by label name
+        #[arg(long)]
+        label: Option<String>,
+        /// Filter by notification reason
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Show thread detail
     Show { scope: String },
