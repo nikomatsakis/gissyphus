@@ -49,10 +49,15 @@ pub enum Command {
 
 /// Commands that map 1:1 to MCP tools. Both the CLI subcommands and
 /// the MCP tool handlers go through these.
-#[derive(Subcommand)]
+#[derive(Subcommand, Debug)]
 pub enum ToolCommand {
     /// List active threads (query_activity)
-    Ls { scope: Option<String> },
+    Ls {
+        scope: Option<String>,
+        /// Only threads updated after this time (RFC 3339)
+        #[arg(long)]
+        since: Option<String>,
+    },
     /// Show thread detail
     Show { scope: String },
     /// Save a note at a scope
@@ -66,7 +71,18 @@ pub enum ToolCommand {
     /// Delete a note at a scope
     DeleteNote { scope: String },
     /// Show activity log
-    Log,
+    Log {
+        /// Only entries after this time (RFC 3339)
+        #[arg(long)]
+        since: Option<String>,
+        /// Maximum entries to return
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Clear cached events for a thread (forces re-fetch)
+    ClearCache { scope: String },
+    /// Sync GitHub notifications into the database
+    Sync,
     /// Dump full database as JSON
     Dump,
 }

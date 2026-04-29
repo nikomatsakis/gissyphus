@@ -24,21 +24,24 @@ impl TestHarness {
         gissyphus::run(&full_args).await
     }
 
+    /// Open a Gissyphus instance pointed at a fake GitHub server.
+    pub async fn open_gissyphus(&self, base_url: &str) -> anyhow::Result<gissyphus::Gissyphus> {
+        let db_path = std::path::PathBuf::from(self.db_path());
+        gissyphus::Gissyphus::open(&db_path, base_url).await
+    }
+
     /// Run one sync cycle against a fake GitHub server.
     pub async fn sync_once(&self, base_url: &str) -> anyhow::Result<()> {
-        let db_path = std::path::PathBuf::from(self.db_path());
-        let mut db = gissyphus::db::open(&db_path).await?;
-        gissyphus::sync::sync_once(&mut db, base_url).await
+        let mut g = self.open_gissyphus(base_url).await?;
+        g.sync_once().await
     }
 
     /// Get thread detail, fetching from a fake GitHub server.
-    pub async fn get_thread_detail(
-        &self,
-        scope: &str,
-        base_url: &str,
-    ) -> anyhow::Result<gissyphus::tools::ThreadDetail> {
-        let db_path = std::path::PathBuf::from(self.db_path());
-        let mut db = gissyphus::db::open(&db_path).await?;
-        gissyphus::tools::get_thread_detail(&mut db, scope, Some(base_url)).await
+    pub async fn get_thread_detail(&self, scope: &str, base_url: &str) -> anyhow::Result<String> {
+        let mut g = self.open_gissyphus(base_url).await?;
+        g.dispatch(&gissyphus::config::ToolCommand::Show {
+            scope: scope.to_string(),
+        })
+        .await
     }
 }

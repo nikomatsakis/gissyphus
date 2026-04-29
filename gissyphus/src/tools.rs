@@ -97,6 +97,7 @@ pub struct ActivityItem {
     pub reason: String,
     pub unread: bool,
     pub updated_at: String,
+    pub new_event_count: usize,
     pub note_summary: Option<String>,
 }
 
@@ -123,12 +124,19 @@ fn scope_matches(thread_scope: &str, prefix: &str) -> bool {
     matches!(next_char, Some(b'/' | b'#'))
 }
 
-/// Query activity: list threads with optional scope filtering, joined with note summaries.
-pub async fn query_activity(db: &mut Db, scope: Option<&str>) -> anyhow::Result<Vec<ActivityItem>> {
+/// Query activity: list threads with optional scope/since filtering, joined with note summaries.
+pub async fn query_activity(
+    db: &mut Db,
+    scope: Option<&str>,
+    since: Option<&str>,
+) -> anyhow::Result<Vec<ActivityItem>> {
     let threads = list_threads(db).await?;
     let notes = list_notes(db).await?;
+    let events = Event::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    // Build a map of scope -> summary for quick lookup
     let note_map: std::collections::HashMap<&str, &str> = notes
         .iter()
         .map(|n| (n.scope.as_str(), n.summary.as_str()))
@@ -136,12 +144,27 @@ pub async fn query_activity(db: &mut Db, scope: Option<&str>) -> anyhow::Result<
 
     let mut items = Vec::new();
     for t in &threads {
+        if let Some(since) = since {
+            if t.updated_at.as_str() <= since {
+                continue;
+            }
+        }
         let ts = thread_scope(t);
         if let Some(prefix) = scope {
             if !scope_matches(&ts, prefix) {
                 continue;
             }
         }
+        // Count events newer than our_last_seen
+        let new_event_count = events
+            .iter()
+            .filter(|e| {
+                e.thread_id == t.id
+                    && t.our_last_seen
+                        .as_ref()
+                        .is_none_or(|seen| e.created_at.as_str() > seen.as_str())
+            })
+            .count();
         items.push(ActivityItem {
             repo: t.repo.clone(),
             subject_type: t.subject_type.clone(),
@@ -150,6 +173,7 @@ pub async fn query_activity(db: &mut Db, scope: Option<&str>) -> anyhow::Result<
             reason: t.reason.clone(),
             unread: t.unread,
             updated_at: t.updated_at.clone(),
+            new_event_count,
             note_summary: note_map.get(ts.as_str()).map(|s| s.to_string()),
         });
     }
@@ -197,7 +221,7 @@ fn parse_thread_scope(scope: &str) -> Option<(&str, &str, i32)> {
 pub async fn get_thread_detail(
     db: &mut Db,
     scope: &str,
-    github_base_url: Option<&str>,
+    github_base_url: &str,
 ) -> anyhow::Result<ThreadDetail> {
     let (owner, repo, number) = parse_thread_scope(scope)
         .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
@@ -226,47 +250,42 @@ pub async fn get_thread_detail(
         .is_none_or(|seen| thread.updated_at > *seen);
 
     if stale {
-        if let Some(base_url) = github_base_url {
-            // Fetch comments from GitHub
-            let comments =
-                crate::github::fetch_issue_comments(base_url, owner, repo, number).await?;
+        let comments =
+            crate::github::fetch_issue_comments(github_base_url, owner, repo, number).await?;
 
-            for c in &comments {
-                // Check if event already exists (dedup by github_id)
-                let existing =
-                    Event::filter(Event::fields().github_id().eq(Some(c.github_id.clone())))
-                        .first()
-                        .exec(db)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("{e}"))?;
-
-                if existing.is_none() {
-                    Event::create()
-                        .thread_id(thread.id)
-                        .kind("comment")
-                        .author(c.author.clone())
-                        .body(c.body.clone())
-                        .github_id(c.github_id.clone())
-                        .created_at(&c.created_at)
-                        .fetched_at(&now)
-                        .exec(db)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("{e}"))?;
-                }
-            }
-
-            // Update our_last_seen
-            // Re-fetch the thread to get a mutable handle
-            let mut thread = GithubThread::get_by_id(db, &thread.id)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-            thread
-                .update()
-                .our_last_seen(Some(now.clone()))
+        for c in &comments {
+            // Check if event already exists (dedup by github_id)
+            let existing = Event::filter(Event::fields().github_id().eq(Some(c.github_id.clone())))
+                .first()
                 .exec(db)
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+            if existing.is_none() {
+                Event::create()
+                    .thread_id(thread.id)
+                    .kind("comment")
+                    .author(c.author.clone())
+                    .body(c.body.clone())
+                    .github_id(c.github_id.clone())
+                    .created_at(&c.created_at)
+                    .fetched_at(&now)
+                    .exec(db)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
         }
+
+        // Update our_last_seen
+        let mut thread = GithubThread::get_by_id(db, &thread.id)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        thread
+            .update()
+            .our_last_seen(Some(now.clone()))
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
     }
 
     // Load events for this thread
@@ -321,13 +340,19 @@ pub struct LogEntry {
 }
 
 /// Get recent activity log entries.
-pub async fn get_activity_log(db: &mut Db) -> anyhow::Result<Vec<LogEntry>> {
+pub async fn get_activity_log(
+    db: &mut Db,
+    since: Option<&str>,
+    limit: usize,
+) -> anyhow::Result<Vec<LogEntry>> {
     let entries = ActivityLog::all()
         .exec(db)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(entries
         .iter()
+        .filter(|e| since.is_none_or(|s| e.timestamp.as_str() > s))
+        .take(limit)
         .map(|e| LogEntry {
             timestamp: e.timestamp.clone(),
             action: e.action.clone(),
@@ -335,4 +360,60 @@ pub async fn get_activity_log(db: &mut Db) -> anyhow::Result<Vec<LogEntry>> {
             detail: e.detail.clone(),
         })
         .collect())
+}
+
+/// Clear cached events for a thread and reset our_last_seen.
+pub async fn clear_cache(db: &mut Db, scope: &str) -> anyhow::Result<()> {
+    let (owner, repo, number) = parse_thread_scope(scope)
+        .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
+
+    let full_repo = format!("{owner}/{repo}");
+
+    let thread = GithubThread::filter(
+        GithubThread::fields()
+            .repo()
+            .eq(&full_repo)
+            .and(GithubThread::fields().subject_number().eq(number)),
+    )
+    .first()
+    .exec(db)
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?
+    .ok_or_else(|| anyhow::anyhow!("thread not found: {scope}"))?;
+
+    // Delete events for this thread
+    Event::filter(Event::fields().thread_id().eq(thread.id))
+        .delete()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    // Reset our_last_seen
+    let mut thread = GithubThread::get_by_id(db, &thread.id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    thread
+        .update()
+        .our_last_seen(None::<String>)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    Ok(())
+}
+
+/// List all events (for dump).
+pub async fn list_events(db: &mut Db) -> anyhow::Result<Vec<Event>> {
+    Event::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// List all activity log entries (for dump).
+pub async fn list_activity_log(db: &mut Db) -> anyhow::Result<Vec<ActivityLog>> {
+    ActivityLog::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
 }
