@@ -145,8 +145,19 @@ impl Gissyphus {
                     for e in &detail.events {
                         let author = e.author.as_deref().unwrap_or("unknown");
                         let body = e.body.as_deref().unwrap_or("");
+                        let url = e.github_id.as_ref().map(|id| {
+                            format!(
+                                "https://github.com/{}/issues/{}#issuecomment-{id}",
+                                detail.repo,
+                                detail.subject_number.unwrap_or(0)
+                            )
+                        });
+                        let url_str = url
+                            .as_deref()
+                            .map(|u| format!("\n    {u}"))
+                            .unwrap_or_default();
                         out.push_str(&format!(
-                            "  [{}] {} ({}): {}\n",
+                            "  [{}] {} ({}): {}{url_str}\n",
                             e.kind, author, e.created_at, body
                         ));
                     }
@@ -248,7 +259,7 @@ impl Gissyphus {
                 let content = github::fetch_content_by_url(&self.github_base_url, url).await?;
                 let author = content.author.as_deref().unwrap_or("unknown");
                 Ok(format!(
-                    "--- {} by @{author} ---\n{}\n",
+                    "### {} by @{author}\n[View on GitHub]({url})\n\n{}\n",
                     content.content_type, content.body
                 ))
             }

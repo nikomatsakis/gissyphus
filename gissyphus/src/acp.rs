@@ -27,9 +27,14 @@ Use it to query GitHub notifications, manage notes, and track triage state.
    Flags combine with AND. Scope prefix filters by org/repo/thread.
 
 2. Drill into a thread with `gissyphus show <scope>`.
+   The output includes comment URLs you can pass to show-content.
 
 3. To see exact comment text, use `gissyphus show-content <github-url>`.
-   Do NOT summarize comments — show the raw content so the user can read it.
+   **Default behavior: show full content.** Unless the user explicitly
+   asks for a summary, always use show-content to display comments
+   verbatim. The user wants to read the actual text, not your summary.
+   The show command output includes clickable URLs for each comment —
+   pass those directly to show-content.
 
 4. After reviewing, update triage state:
    - `mark-read <scope>` — mark all current events as read

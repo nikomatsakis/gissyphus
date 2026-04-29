@@ -271,6 +271,7 @@ pub struct EventDetail {
     pub kind: String,
     pub author: Option<String>,
     pub body: Option<String>,
+    pub github_id: Option<String>,
     pub created_at: String,
 }
 
@@ -425,6 +426,7 @@ pub async fn get_thread_detail(
                 kind: e.kind.clone(),
                 author: e.author.clone(),
                 body: e.body.clone(),
+                github_id: e.github_id.clone(),
                 created_at: e.created_at.clone(),
             })
             .collect(),

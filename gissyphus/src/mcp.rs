@@ -105,8 +105,8 @@ pub fn build_mcp_server<R: Role>(
                         Ok(content) => {
                             let author = content.author.as_deref().unwrap_or("unknown");
                             let text = format!(
-                                "--- {} by @{author} ---\n{}",
-                                content.content_type, content.body
+                                "### {} by @{author}\n[View on GitHub]({})\n\n{}",
+                                content.content_type, params.url, content.body
                             );
 
                             // If we have a streaming channel, send through it
