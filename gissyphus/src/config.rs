@@ -33,6 +33,8 @@ pub struct Cli {
 pub enum Command {
     /// List active threads (query_activity)
     Ls { scope: Option<String> },
+    /// Show thread detail
+    Show { scope: String },
     /// Save a note at a scope
     Note {
         scope: String,
@@ -43,6 +45,8 @@ pub enum Command {
     Notes { scope: Option<String> },
     /// Delete a note at a scope
     DeleteNote { scope: String },
+    /// Show activity log
+    Log,
     /// Dump full database as JSON
     Dump,
 }

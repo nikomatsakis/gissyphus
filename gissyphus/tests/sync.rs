@@ -129,3 +129,81 @@ async fn fetch_issue_comments() {
     assert!(comments[0].body.contains("great issue"));
     assert_eq!(comments[1].author.as_deref(), Some("hubot"));
 }
+
+#[tokio::test]
+async fn get_thread_detail_fetches_and_caches() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+
+    let detail = h
+        .get_thread_detail(
+            "github:octocat/Hello-World#123",
+            gh.base_url(),
+            "fake-token",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(detail.subject_title, "Greetings");
+    assert_eq!(detail.events.len(), 2);
+    assert_eq!(detail.events[0].kind, "comment");
+    assert_eq!(detail.events[0].author.as_deref(), Some("octocat"));
+
+    // Verify "viewed" was logged
+    let out = h.run(&["log"]).await.unwrap();
+    assert!(out.contains("viewed"), "expected 'viewed' in log: {out}");
+}
+
+#[tokio::test]
+async fn show_command_displays_thread() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+
+    // First fetch detail to populate events
+    h.get_thread_detail(
+        "github:octocat/Hello-World#123",
+        gh.base_url(),
+        "fake-token",
+    )
+    .await
+    .unwrap();
+
+    // Now show via CLI (no GitHub fetch, uses cached events)
+    let out = h
+        .run(&["show", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(out.contains("Greetings"), "expected title in: {out}");
+    assert!(out.contains("octocat"), "expected author in: {out}");
+    assert!(
+        out.contains("great issue"),
+        "expected comment body in: {out}"
+    );
+}
+
+#[tokio::test]
+async fn log_command_shows_activity() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+
+    // Save a note (logs "noted")
+    h.run(&["note", "github:octocat/Hello-World#123", "Looks good", ""])
+        .await
+        .unwrap();
+
+    // View a thread (logs "viewed")
+    h.get_thread_detail(
+        "github:octocat/Hello-World#123",
+        gh.base_url(),
+        "fake-token",
+    )
+    .await
+    .unwrap();
+
+    let out = h.run(&["log"]).await.unwrap();
+    assert!(out.contains("noted"), "expected 'noted' in: {out}");
+    assert!(out.contains("viewed"), "expected 'viewed' in: {out}");
+}

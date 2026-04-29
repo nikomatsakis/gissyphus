@@ -1,6 +1,6 @@
 use toasty::Db;
 
-use crate::db::{ActivityLog, Note};
+use crate::db::{ActivityLog, Event, GithubThread, Note};
 
 /// Save or update a note at the given scope.
 pub async fn save_note(
@@ -154,4 +154,186 @@ pub async fn query_activity(db: &mut Db, scope: Option<&str>) -> anyhow::Result<
         });
     }
     Ok(items)
+}
+
+/// Result from get_thread_detail.
+#[derive(Debug, serde::Serialize)]
+pub struct ThreadDetail {
+    pub repo: String,
+    pub subject_type: String,
+    pub subject_number: Option<i32>,
+    pub subject_title: String,
+    pub reason: String,
+    pub unread: bool,
+    pub updated_at: String,
+    pub note: Option<NoteDetail>,
+    pub events: Vec<EventDetail>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct NoteDetail {
+    pub summary: String,
+    pub details: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct EventDetail {
+    pub kind: String,
+    pub author: Option<String>,
+    pub body: Option<String>,
+    pub created_at: String,
+}
+
+/// Parse a scope like `github:owner/repo#123` into (owner, repo, number).
+fn parse_thread_scope(scope: &str) -> Option<(&str, &str, i32)> {
+    let rest = scope.strip_prefix("github:")?;
+    let (repo_part, num_str) = rest.rsplit_once('#')?;
+    let (owner, repo) = repo_part.split_once('/')?;
+    let number = num_str.parse().ok()?;
+    Some((owner, repo, number))
+}
+
+/// Get full detail for a thread. Fetches comments from GitHub if stale.
+pub async fn get_thread_detail(
+    db: &mut Db,
+    scope: &str,
+    github_base_url: Option<&str>,
+    github_token: Option<&str>,
+) -> anyhow::Result<ThreadDetail> {
+    let (owner, repo, number) = parse_thread_scope(scope)
+        .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
+
+    let full_repo = format!("{owner}/{repo}");
+
+    // Find the thread in DB
+    let thread = GithubThread::filter(
+        GithubThread::fields()
+            .repo()
+            .eq(&full_repo)
+            .and(GithubThread::fields().subject_number().eq(number)),
+    )
+    .first()
+    .exec(db)
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?
+    .ok_or_else(|| anyhow::anyhow!("thread not found: {scope}"))?;
+
+    let now = chrono::Utc::now().to_rfc3339();
+
+    // Check staleness: fetch if our_last_seen is None or thread.updated_at > our_last_seen
+    let stale = thread
+        .our_last_seen
+        .as_ref()
+        .is_none_or(|seen| thread.updated_at > *seen);
+
+    if stale {
+        if let (Some(base_url), Some(token)) = (github_base_url, github_token) {
+            // Fetch comments from GitHub
+            let comments =
+                crate::github::fetch_issue_comments(base_url, token, owner, repo, number).await?;
+
+            for c in &comments {
+                // Check if event already exists (dedup by github_id)
+                let existing =
+                    Event::filter(Event::fields().github_id().eq(Some(c.github_id.clone())))
+                        .first()
+                        .exec(db)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+                if existing.is_none() {
+                    Event::create()
+                        .thread_id(thread.id)
+                        .kind("comment")
+                        .author(c.author.clone())
+                        .body(c.body.clone())
+                        .github_id(c.github_id.clone())
+                        .created_at(&c.created_at)
+                        .fetched_at(&now)
+                        .exec(db)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+                }
+            }
+
+            // Update our_last_seen
+            // Re-fetch the thread to get a mutable handle
+            let mut thread = GithubThread::get_by_id(db, &thread.id)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            thread
+                .update()
+                .our_last_seen(Some(now.clone()))
+                .exec(db)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+    }
+
+    // Load events for this thread
+    let events = Event::filter(Event::fields().thread_id().eq(thread.id))
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    // Load note for this scope
+    let note = get_notes(db, scope).await?.map(|n| NoteDetail {
+        summary: n.summary,
+        details: n.details,
+    });
+
+    // Log "viewed" action
+    ActivityLog::create()
+        .timestamp(&now)
+        .action("viewed")
+        .scope(scope)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    Ok(ThreadDetail {
+        repo: thread.repo,
+        subject_type: thread.subject_type,
+        subject_number: thread.subject_number,
+        subject_title: thread.subject_title,
+        reason: thread.reason,
+        unread: thread.unread,
+        updated_at: thread.updated_at,
+        note,
+        events: events
+            .iter()
+            .map(|e| EventDetail {
+                kind: e.kind.clone(),
+                author: e.author.clone(),
+                body: e.body.clone(),
+                created_at: e.created_at.clone(),
+            })
+            .collect(),
+    })
+}
+
+/// Result from get_activity_log.
+#[derive(Debug, serde::Serialize)]
+pub struct LogEntry {
+    pub timestamp: String,
+    pub action: String,
+    pub scope: Option<String>,
+    pub detail: Option<String>,
+}
+
+/// Get recent activity log entries.
+pub async fn get_activity_log(db: &mut Db) -> anyhow::Result<Vec<LogEntry>> {
+    let entries = ActivityLog::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(entries
+        .iter()
+        .map(|e| LogEntry {
+            timestamp: e.timestamp.clone(),
+            action: e.action.clone(),
+            scope: e.scope.clone(),
+            detail: e.detail.clone(),
+        })
+        .collect())
 }

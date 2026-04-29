@@ -50,6 +50,47 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
             }
             Ok(out)
         }
+        config::Command::Show { scope } => {
+            // For CLI usage, we don't have GitHub credentials readily available.
+            // Pass None to skip fetching — just show cached data.
+            // In real usage, the MCP tool would pass the base_url and token.
+            let detail = tools::get_thread_detail(&mut db, scope, None, None).await?;
+            let mut out = format!(
+                "{} {} — {} [{}]\n",
+                detail.repo,
+                detail
+                    .subject_number
+                    .map(|n| format!("#{n}"))
+                    .unwrap_or_default(),
+                detail.subject_title,
+                detail.reason
+            );
+            if let Some(note) = &detail.note {
+                out.push_str(&format!("Note: {}\n", note.summary));
+                if !note.details.is_empty() {
+                    out.push_str(&format!("  {}\n", note.details));
+                }
+            }
+            if detail.events.is_empty() {
+                out.push_str("No events cached.\n");
+            } else {
+                for e in &detail.events {
+                    let author = e.author.as_deref().unwrap_or("unknown");
+                    let body_preview = e
+                        .body
+                        .as_deref()
+                        .unwrap_or("")
+                        .chars()
+                        .take(80)
+                        .collect::<String>();
+                    out.push_str(&format!(
+                        "  [{}] {} ({}): {}\n",
+                        e.kind, author, e.created_at, body_preview
+                    ));
+                }
+            }
+            Ok(out)
+        }
         config::Command::Note {
             scope,
             summary,
@@ -86,6 +127,22 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
         config::Command::DeleteNote { scope } => {
             tools::delete_notes(&mut db, scope).await?;
             Ok(format!("Deleted note at scope: {scope}\n"))
+        }
+        config::Command::Log => {
+            let entries = tools::get_activity_log(&mut db).await?;
+            if entries.is_empty() {
+                return Ok("No activity.\n".to_string());
+            }
+            let mut out = String::new();
+            for e in &entries {
+                let scope = e.scope.as_deref().unwrap_or("-");
+                let detail = e.detail.as_deref().unwrap_or("");
+                out.push_str(&format!(
+                    "{} {} {} {}\n",
+                    e.timestamp, e.action, scope, detail
+                ));
+            }
+            Ok(out)
         }
         config::Command::Dump => {
             let notes = tools::list_notes(&mut db).await?;
