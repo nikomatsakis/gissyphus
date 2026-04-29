@@ -31,6 +31,16 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Start ACP listener
+    Acp {
+        /// Run as proxy wrapping an underlying agent (default)
+        #[arg(long, default_value_t = true)]
+        proxy: bool,
+
+        /// Run as agent (future)
+        #[arg(long)]
+        agent_mode: bool,
+    },
     /// List active threads (query_activity)
     Ls { scope: Option<String> },
     /// Show thread detail

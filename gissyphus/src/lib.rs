@@ -26,6 +26,10 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
     let mut db = db::open(db_path).await?;
 
     match cmd {
+        config::Command::Acp { .. } => {
+            // Handled by main.rs directly — needs the binary-only acp module
+            anyhow::bail!("acp command must be handled by the binary entrypoint")
+        }
         config::Command::Ls { scope } => {
             let items = tools::query_activity(&mut db, scope.as_deref()).await?;
             if items.is_empty() {
