@@ -1,7 +1,5 @@
 mod acp;
 
-use clap::Parser;
-use gissyphus::config::Cli;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 
@@ -29,9 +27,12 @@ fn setup_logging() -> WorkerGuard {
 
 fn main() -> anyhow::Result<()> {
     let _log_guard = setup_logging();
-    let _cli = Cli::parse();
 
-    // Subcommand dispatch will be wired in step 1d.
-    eprintln!("gissyphus: no subcommand specified (not yet implemented)");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+
+    let rt = tokio::runtime::Runtime::new()?;
+    let output = rt.block_on(gissyphus::run(&args_ref))?;
+    print!("{output}");
     Ok(())
 }
