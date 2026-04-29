@@ -26,20 +26,25 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
     let mut db = db::open(db_path).await?;
 
     match cmd {
-        config::Command::Ls { scope: _ } => {
-            let threads = tools::list_threads(&mut db).await?;
-            if threads.is_empty() {
+        config::Command::Ls { scope } => {
+            let items = tools::query_activity(&mut db, scope.as_deref()).await?;
+            if items.is_empty() {
                 return Ok("No threads.\n".to_string());
             }
             let mut out = String::new();
-            for t in &threads {
+            for t in &items {
                 let num = t
                     .subject_number
                     .map(|n| format!("#{n}"))
                     .unwrap_or_default();
                 let unread = if t.unread { "●" } else { " " };
+                let note = t
+                    .note_summary
+                    .as_deref()
+                    .map(|s| format!(" — {s}"))
+                    .unwrap_or_default();
                 out.push_str(&format!(
-                    "{unread} {}/{num} {} [{}]\n",
+                    "{unread} {}/{num} {} [{}]{note}\n",
                     t.repo, t.subject_title, t.reason
                 ));
             }

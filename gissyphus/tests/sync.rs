@@ -42,3 +42,72 @@ async fn sync_upserts_threads() {
     let count2 = out2.lines().filter(|l| !l.is_empty()).count();
     assert_eq!(count1, count2, "sync should not duplicate threads");
 }
+
+#[tokio::test]
+async fn ls_filters_by_scope() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+
+    // Filter to just octocat/Hello-World
+    let out = h.run(&["ls", "github:octocat/Hello-World"]).await.unwrap();
+    assert!(
+        out.contains("Hello-World"),
+        "expected Hello-World in: {out}"
+    );
+    assert!(
+        !out.contains("Spoon-Knife"),
+        "should not contain Spoon-Knife in: {out}"
+    );
+
+    // Filter to octocat org — should match both
+    let out = h.run(&["ls", "github:octocat"]).await.unwrap();
+    assert!(out.contains("Hello-World"));
+    assert!(out.contains("Spoon-Knife"));
+
+    // Filter to specific thread
+    let out = h
+        .run(&["ls", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(out.contains("Greetings"));
+    assert!(!out.contains("Add feature"));
+}
+
+#[tokio::test]
+async fn ls_shows_note_summary() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+
+    // Save a note for a thread
+    h.run(&[
+        "note",
+        "github:octocat/Hello-World#123",
+        "Waiting on review",
+        "",
+    ])
+    .await
+    .unwrap();
+
+    let out = h.run(&["ls"]).await.unwrap();
+    assert!(
+        out.contains("Waiting on review"),
+        "expected note summary in: {out}"
+    );
+}
+
+#[tokio::test]
+async fn scope_delimiter_matching() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+
+    // "github:octocat/Hello" should NOT match "github:octocat/Hello-World#123"
+    // because the next char after "Hello" is '-', not a delimiter
+    let out = h.run(&["ls", "github:octocat/Hello"]).await.unwrap();
+    assert!(
+        out.contains("No threads"),
+        "partial match should not work: {out}"
+    );
+}
