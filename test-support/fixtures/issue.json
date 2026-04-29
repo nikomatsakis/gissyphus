@@ -2,6 +2,7 @@
   "number": 123,
   "state": "open",
   "title": "Greetings",
+  "body": "Hello! This is the issue body.",
   "user": { "login": "octocat" },
   "labels": [
     { "name": "bug" },

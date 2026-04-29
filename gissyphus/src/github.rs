@@ -263,3 +263,84 @@ pub async fn fetch_issue(
     };
     parse_issue_metadata(&json)
 }
+
+/// Content fetched from a GitHub URL.
+#[derive(Debug)]
+pub struct FetchedContent {
+    pub author: Option<String>,
+    pub body: String,
+    pub content_type: String,
+}
+
+#[derive(Deserialize)]
+struct ApiCommentBody {
+    user: Option<ApiUser>,
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ApiIssueBody {
+    user: Option<ApiUser>,
+    body: Option<String>,
+    title: String,
+}
+
+/// Parse a GitHub URL and fetch its content.
+/// Supports:
+/// - Issue/PR comment: https://github.com/owner/repo/issues/N#issuecomment-ID
+/// - Issue/PR body: https://github.com/owner/repo/issues/N or /pull/N
+pub async fn fetch_content_by_url(base_url: &str, url: &str) -> anyhow::Result<FetchedContent> {
+    // Strip the github.com prefix to get path segments
+    let path = url
+        .strip_prefix("https://github.com/")
+        .ok_or_else(|| anyhow::anyhow!("not a GitHub URL: {url}"))?;
+
+    // Check for comment fragment: owner/repo/issues/N#issuecomment-ID
+    if let Some((path_part, fragment)) = path.split_once('#') {
+        if let Some(comment_id) = fragment.strip_prefix("issuecomment-") {
+            let segments: Vec<&str> = path_part.split('/').collect();
+            if segments.len() >= 4 {
+                let (owner, repo) = (segments[0], segments[1]);
+                let endpoint = format!("/repos/{owner}/{repo}/issues/comments/{comment_id}");
+                let json = fetch_api(base_url, &endpoint).await?;
+                let comment: ApiCommentBody = serde_json::from_str(&json)?;
+                return Ok(FetchedContent {
+                    author: comment.user.map(|u| u.login),
+                    body: comment.body.unwrap_or_default(),
+                    content_type: "comment".to_string(),
+                });
+            }
+        }
+        anyhow::bail!("unsupported URL fragment: {url}");
+    }
+
+    // Issue/PR body: owner/repo/issues/N or owner/repo/pull/N
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.len() >= 4 {
+        let (owner, repo, kind, number) = (segments[0], segments[1], segments[2], segments[3]);
+        match kind {
+            "issues" | "pull" => {
+                let api_kind = if kind == "pull" { "pulls" } else { "issues" };
+                let endpoint = format!("/repos/{owner}/{repo}/{api_kind}/{number}");
+                let json = fetch_api(base_url, &endpoint).await?;
+                let issue: ApiIssueBody = serde_json::from_str(&json)?;
+                return Ok(FetchedContent {
+                    author: issue.user.map(|u| u.login),
+                    body: issue.body.unwrap_or_default(),
+                    content_type: format!("{kind} body"),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    anyhow::bail!("unsupported GitHub URL: {url}")
+}
+
+async fn fetch_api(base_url: &str, endpoint: &str) -> anyhow::Result<String> {
+    if base_url == GITHUB_API {
+        gh_api(endpoint)
+    } else {
+        reqwest_get(&format!("{base_url}{endpoint}")).await
+    }
+}

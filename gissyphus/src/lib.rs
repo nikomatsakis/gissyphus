@@ -185,6 +185,14 @@ impl Gissyphus {
                 let msg = tools::set_summary(&mut self.db, scope, text).await?;
                 Ok(format!("{msg}\n"))
             }
+            ToolCommand::ShowContent { url } => {
+                let content = github::fetch_content_by_url(&self.github_base_url, url).await?;
+                let author = content.author.as_deref().unwrap_or("unknown");
+                Ok(format!(
+                    "--- {} by @{author} ---\n{}\n",
+                    content.content_type, content.body
+                ))
+            }
             ToolCommand::Sync => {
                 self.sync_once().await?;
                 Ok("Synced.\n".to_string())

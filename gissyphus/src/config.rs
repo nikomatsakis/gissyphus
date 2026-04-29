@@ -102,6 +102,8 @@ pub enum ToolCommand {
     ClearFollowUp { scope: String },
     /// Set per-thread triage summary
     SetSummary { scope: String, text: String },
+    /// Show verbatim content from a GitHub URL
+    ShowContent { url: String },
     /// Sync GitHub notifications into the database
     Sync,
     /// Dump full database as JSON

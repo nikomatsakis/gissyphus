@@ -293,3 +293,48 @@ async fn thread_with_no_state_shows_all_unread() {
         .unwrap();
     assert!(out.contains("●2"), "should show 2 unread events: {out}");
 }
+
+#[tokio::test]
+async fn show_content_fetches_comment_by_url() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    let out = h
+        .show_content(
+            "https://github.com/octocat/Hello-World/issues/123#issuecomment-456",
+            gh.base_url(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        out.contains("great issue"),
+        "expected comment body in: {out}"
+    );
+    assert!(out.contains("@octocat"), "expected author in: {out}");
+}
+
+#[tokio::test]
+async fn show_content_fetches_issue_body() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    let out = h
+        .show_content(
+            "https://github.com/octocat/Hello-World/issues/123",
+            gh.base_url(),
+        )
+        .await
+        .unwrap();
+    assert!(out.contains("issue body"), "expected issue body in: {out}");
+}
+
+#[tokio::test]
+async fn show_content_invalid_url_returns_error() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    let result = h
+        .show_content("https://example.com/not-github", gh.base_url())
+        .await;
+    assert!(result.is_err(), "should error on non-GitHub URL");
+}

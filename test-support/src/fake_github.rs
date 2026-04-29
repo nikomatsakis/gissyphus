@@ -31,6 +31,10 @@ impl FakeGitHub {
                 "/repos/{owner}/{repo}/issues/{number}/comments",
                 get(handle_issue_comments),
             )
+            .route(
+                "/repos/{owner}/{repo}/issues/comments/{id}",
+                get(handle_single_comment),
+            )
             .route("/repos/{owner}/{repo}/issues/{number}", get(handle_issue))
             .route(
                 "/repos/{owner}/{repo}/pulls/{number}",
@@ -101,6 +105,20 @@ async fn handle_issue_comments(State(state): State<AppState>) -> impl IntoRespon
     (
         axum::http::StatusCode::OK,
         ISSUE_COMMENTS_FIXTURE.to_string(),
+    )
+}
+
+async fn handle_single_comment(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/issues/comments/:id".to_string());
+
+    // Return the first comment from the fixture
+    (
+        axum::http::StatusCode::OK,
+        r#"{"id": 456, "user": {"login": "octocat"}, "body": "This is a great issue, thanks for reporting!", "created_at": "2024-11-07T20:00:00Z"}"#.to_string(),
     )
 }
 

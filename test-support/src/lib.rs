@@ -44,4 +44,13 @@ impl TestHarness {
         })
         .await
     }
+
+    /// Fetch verbatim content from a GitHub URL via a fake GitHub server.
+    pub async fn show_content(&self, url: &str, base_url: &str) -> anyhow::Result<String> {
+        let mut g = self.open_gissyphus(base_url).await?;
+        g.dispatch(&gissyphus::config::ToolCommand::ShowContent {
+            url: url.to_string(),
+        })
+        .await
+    }
 }
