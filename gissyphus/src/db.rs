@@ -34,6 +34,27 @@ pub struct GithubThread {
 }
 
 #[derive(Debug, toasty::Model)]
+pub struct Event {
+    #[key]
+    #[auto]
+    pub id: i32,
+
+    pub thread_id: i32,
+
+    pub kind: String,
+
+    pub author: Option<String>,
+
+    pub body: Option<String>,
+
+    pub github_id: Option<String>,
+
+    pub created_at: String,
+
+    pub fetched_at: String,
+}
+
+#[derive(Debug, toasty::Model)]
 pub struct Note {
     #[key]
     #[auto]
@@ -74,7 +95,7 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
     let is_new = !path.exists();
     let driver = Sqlite::open(path);
     let db = Db::builder()
-        .models(toasty::models!(GithubThread, Note, ActivityLog))
+        .models(toasty::models!(GithubThread, Event, Note, ActivityLog))
         .build(driver)
         .await
         .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;

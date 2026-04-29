@@ -95,3 +95,54 @@ pub async fn poll_notifications(
         })
         .collect())
 }
+
+/// A parsed comment from the GitHub API.
+#[derive(Debug, Clone)]
+pub struct Comment {
+    pub github_id: String,
+    pub author: Option<String>,
+    pub body: String,
+    pub created_at: String,
+}
+
+#[derive(Deserialize)]
+struct ApiComment {
+    id: u64,
+    user: Option<ApiUser>,
+    body: Option<String>,
+    created_at: String,
+}
+
+#[derive(Deserialize)]
+struct ApiUser {
+    login: String,
+}
+
+/// Fetch issue/PR comments from GitHub.
+pub async fn fetch_issue_comments(
+    base_url: &str,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    number: i32,
+) -> anyhow::Result<Vec<Comment>> {
+    let url = format!("{base_url}/repos/{owner}/{repo}/issues/{number}/comments");
+    let resp = reqwest::Client::new()
+        .get(&url)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?;
+    resp.error_for_status_ref()?;
+
+    let comments: Vec<ApiComment> = resp.json().await?;
+    Ok(comments
+        .into_iter()
+        .map(|c| Comment {
+            github_id: c.id.to_string(),
+            author: c.user.map(|u| u.login),
+            body: c.body.unwrap_or_default(),
+            created_at: c.created_at,
+        })
+        .collect())
+}

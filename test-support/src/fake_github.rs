@@ -4,6 +4,7 @@ use axum::{Router, extract::State, http::HeaderMap, response::IntoResponse, rout
 use tokio::net::TcpListener;
 
 const NOTIFICATIONS_FIXTURE: &str = include_str!("../fixtures/notifications.json");
+const ISSUE_COMMENTS_FIXTURE: &str = include_str!("../fixtures/issue_comments.json");
 
 #[derive(Clone)]
 struct AppState {
@@ -24,6 +25,10 @@ impl FakeGitHub {
 
         let app = Router::new()
             .route("/notifications", get(handle_notifications))
+            .route(
+                "/repos/{owner}/{repo}/issues/{number}/comments",
+                get(handle_issue_comments),
+            )
             .with_state(state.clone());
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -76,5 +81,18 @@ async fn handle_notifications(
         axum::http::StatusCode::OK,
         [("X-Poll-Interval", "60")],
         NOTIFICATIONS_FIXTURE.to_string(),
+    )
+}
+
+async fn handle_issue_comments(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/issues/:number/comments".to_string());
+
+    (
+        axum::http::StatusCode::OK,
+        ISSUE_COMMENTS_FIXTURE.to_string(),
     )
 }

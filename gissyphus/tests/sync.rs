@@ -111,3 +111,21 @@ async fn scope_delimiter_matching() {
         "partial match should not work: {out}"
     );
 }
+
+#[tokio::test]
+async fn fetch_issue_comments() {
+    let gh = FakeGitHub::start().await;
+    let comments = gissyphus::github::fetch_issue_comments(
+        gh.base_url(),
+        "fake-token",
+        "octocat",
+        "Hello-World",
+        123,
+    )
+    .await
+    .unwrap();
+    assert_eq!(comments.len(), 2);
+    assert_eq!(comments[0].author.as_deref(), Some("octocat"));
+    assert!(comments[0].body.contains("great issue"));
+    assert_eq!(comments[1].author.as_deref(), Some("hubot"));
+}
