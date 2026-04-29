@@ -6,7 +6,8 @@ use serde::Deserialize;
 #[derive(Parser)]
 #[command(
     name = "gissyphus",
-    about = "GitHub notification assistant powered by ACP"
+    about = "GitHub notification assistant powered by ACP",
+    arg_required_else_help = true
 )]
 pub struct Cli {
     /// ACP agent from the registry (e.g. "claude-code")
