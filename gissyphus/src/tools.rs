@@ -198,7 +198,6 @@ pub async fn get_thread_detail(
     db: &mut Db,
     scope: &str,
     github_base_url: Option<&str>,
-    github_token: Option<&str>,
 ) -> anyhow::Result<ThreadDetail> {
     let (owner, repo, number) = parse_thread_scope(scope)
         .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
@@ -227,10 +226,10 @@ pub async fn get_thread_detail(
         .is_none_or(|seen| thread.updated_at > *seen);
 
     if stale {
-        if let (Some(base_url), Some(token)) = (github_base_url, github_token) {
+        if let Some(base_url) = github_base_url {
             // Fetch comments from GitHub
             let comments =
-                crate::github::fetch_issue_comments(base_url, token, owner, repo, number).await?;
+                crate::github::fetch_issue_comments(base_url, owner, repo, number).await?;
 
             for c in &comments {
                 // Check if event already exists (dedup by github_id)

@@ -25,10 +25,10 @@ impl TestHarness {
     }
 
     /// Run one sync cycle against a fake GitHub server.
-    pub async fn sync_once(&self, base_url: &str, token: &str) -> anyhow::Result<()> {
+    pub async fn sync_once(&self, base_url: &str) -> anyhow::Result<()> {
         let db_path = std::path::PathBuf::from(self.db_path());
         let mut db = gissyphus::db::open(&db_path).await?;
-        gissyphus::sync::sync_once(&mut db, base_url, token).await
+        gissyphus::sync::sync_once(&mut db, base_url).await
     }
 
     /// Get thread detail, fetching from a fake GitHub server.
@@ -36,10 +36,9 @@ impl TestHarness {
         &self,
         scope: &str,
         base_url: &str,
-        token: &str,
     ) -> anyhow::Result<gissyphus::tools::ThreadDetail> {
         let db_path = std::path::PathBuf::from(self.db_path());
         let mut db = gissyphus::db::open(&db_path).await?;
-        gissyphus::tools::get_thread_detail(&mut db, scope, Some(base_url), Some(token)).await
+        gissyphus::tools::get_thread_detail(&mut db, scope, Some(base_url)).await
     }
 }

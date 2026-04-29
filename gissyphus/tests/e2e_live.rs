@@ -8,7 +8,7 @@ use test_support::fake_github::FakeGitHub;
 async fn live_agent_whats_new() {
     let h = TestHarness::new();
     let gh = FakeGitHub::start().await;
-    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+    h.sync_once(gh.base_url()).await.unwrap();
 
     // This would run a real ACP session with a live agent.
     // For now, just verify the data is set up correctly.

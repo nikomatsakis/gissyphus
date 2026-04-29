@@ -4,8 +4,8 @@ use crate::db::GithubThread;
 use crate::github::{self, NotificationThread};
 
 /// Run one sync cycle: poll notifications and upsert into the database.
-pub async fn sync_once(db: &mut Db, base_url: &str, token: &str) -> anyhow::Result<()> {
-    let threads = github::poll_notifications(base_url, token).await?;
+pub async fn sync_once(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
+    let threads = github::poll_notifications(base_url).await?;
     for t in threads {
         upsert_thread(db, &t).await?;
     }

@@ -62,8 +62,7 @@ async fn dispatch(cmd: &config::ToolCommand, db_path: &Path) -> anyhow::Result<S
         config::ToolCommand::Show { scope } => {
             // For CLI usage, we don't have GitHub credentials readily available.
             // Pass None to skip fetching — just show cached data.
-            // In real usage, the MCP tool would pass the base_url and token.
-            let detail = tools::get_thread_detail(&mut db, scope, None, None).await?;
+            let detail = tools::get_thread_detail(&mut db, scope, None).await?;
             let mut out = format!(
                 "{} {} — {} [{}]\n",
                 detail.repo,
