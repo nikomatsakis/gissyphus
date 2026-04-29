@@ -239,6 +239,20 @@ impl Gissyphus {
     }
 }
 
+/// Wrapper to implement WriteEvent for TraceHandle.
+struct TraceHandleWriter(agent_client_protocol_trace_viewer::TraceHandle);
+
+impl agent_client_protocol_conductor::trace::WriteEvent for TraceHandleWriter {
+    fn write_event(
+        &mut self,
+        event: &agent_client_protocol_conductor::trace::TraceEvent,
+    ) -> std::io::Result<()> {
+        let value = serde_json::to_value(event).map_err(std::io::Error::other)?;
+        self.0.push(value);
+        Ok(())
+    }
+}
+
 type StdioByteStreams = agent_client_protocol::ByteStreams<
     tokio_util::compat::Compat<tokio::io::Stdout>,
     tokio_util::compat::Compat<tokio::io::Stdin>,
@@ -266,13 +280,83 @@ pub async fn run(args: &[&str]) -> anyhow::Result<String> {
     let mut g = Gissyphus::open(&db_path, "https://api.github.com").await?;
 
     match &cli.command {
-        Some(config::Command::Acp { agent_mode, .. }) => {
-            if *agent_mode {
-                anyhow::bail!("acp --agent-mode is not yet implemented");
+        Some(config::Command::Acp { mode }) => {
+            use agent_client_protocol::ConnectTo;
+
+            let gissyphus = Arc::new(Mutex::new(g));
+
+            match mode {
+                config::AcpMode::Proxy => {
+                    let proxy = acp::GissyphusProxy::new(gissyphus);
+                    proxy
+                        .connect_to(stdio_byte_streams())
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    Ok(String::new())
+                }
+                config::AcpMode::Agent { trace, serve } => {
+                    use agent_client_protocol_conductor::{
+                        ConductorImpl, McpBridgeMode, ProxiesAndAgent,
+                    };
+
+                    let agent_config = config::FileConfig::load(&cli)?;
+                    let agent: agent_client_protocol::DynConnectTo<agent_client_protocol::Client> =
+                        match &agent_config {
+                            config::AgentConfig::Registry { agent } => {
+                                agent_client_protocol::DynConnectTo::new(acpr::Acpr::new(agent))
+                            }
+                            config::AgentConfig::Command { command } => {
+                                let acp_agent: agent_client_protocol_tokio::AcpAgent =
+                                    command.parse().map_err(|e| anyhow::anyhow!("{e}"))?;
+                                agent_client_protocol::DynConnectTo::new(acp_agent)
+                            }
+                        };
+
+                    let proxy = acp::GissyphusProxy::new(gissyphus);
+                    let mut conductor = ConductorImpl::new_agent(
+                        "gissyphus",
+                        ProxiesAndAgent::new(agent).proxy(proxy),
+                        McpBridgeMode::default(),
+                    );
+
+                    // Wire trace options
+                    let _viewer_server = match (trace, serve) {
+                        (Some(path), false) => {
+                            conductor = conductor
+                                .trace_to_path(path)
+                                .map_err(|e| anyhow::anyhow!("failed to open trace file: {e}"))?;
+                            None
+                        }
+                        (None, true) => {
+                            let (handle, server) =
+                                agent_client_protocol_trace_viewer::serve_memory(
+                                    agent_client_protocol_trace_viewer::TraceViewerConfig::default(
+                                    ),
+                                )
+                                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                            conductor = conductor.trace_to(TraceHandleWriter(handle));
+                            Some(tokio::spawn(server))
+                        }
+                        (Some(path), true) => {
+                            conductor = conductor
+                                .trace_to_path(path)
+                                .map_err(|e| anyhow::anyhow!("failed to open trace file: {e}"))?;
+                            let server = agent_client_protocol_trace_viewer::serve_file(
+                                path.clone(),
+                                agent_client_protocol_trace_viewer::TraceViewerConfig::default(),
+                            );
+                            Some(tokio::spawn(server))
+                        }
+                        (None, false) => None,
+                    };
+
+                    conductor
+                        .run(stdio_byte_streams())
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    Ok(String::new())
+                }
             }
-            let agent_config = config::FileConfig::load(&cli)?;
-            acp::run_session(agent_config).await?;
-            Ok(String::new())
         }
         Some(config::Command::Mcp) => {
             use agent_client_protocol::{ConnectTo, role::mcp};

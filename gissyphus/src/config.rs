@@ -34,19 +34,30 @@ pub struct Cli {
 pub enum Command {
     /// Start ACP listener
     Acp {
-        /// Run as proxy wrapping an underlying agent (default)
-        #[arg(long, default_value_t = true)]
-        proxy: bool,
-
-        /// Run as agent (future)
-        #[arg(long)]
-        agent_mode: bool,
+        #[command(subcommand)]
+        mode: AcpMode,
     },
     /// Run standalone MCP server over stdio
     Mcp,
     /// MCP-dispatchable tool commands (also available as CLI subcommands)
     #[command(flatten)]
     Tool(ToolCommand),
+}
+
+#[derive(Subcommand)]
+pub enum AcpMode {
+    /// Run as ACP proxy (external conductor manages the agent)
+    Proxy,
+    /// Run as ACP agent (self-contained: conductor + proxy + LLM agent)
+    Agent {
+        /// Path to write trace events (newline-delimited JSON for sequence diagram viewer)
+        #[arg(long)]
+        trace: Option<std::path::PathBuf>,
+
+        /// Serve trace viewer in browser with live updates
+        #[arg(long)]
+        serve: bool,
+    },
 }
 
 /// Commands that map 1:1 to MCP tools. Both the CLI subcommands and

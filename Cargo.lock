@@ -1130,6 +1130,7 @@ dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-conductor",
  "agent-client-protocol-tokio",
+ "agent-client-protocol-trace-viewer",
  "anyhow",
  "chrono",
  "clap",
