@@ -533,98 +533,31 @@ async fn dump_includes_notes() {
 }
 ```
 
-### Step 2a: GitHub auth + notification polling
+### Step 2a: GitHub auth + notification polling ✅
 
-**New files:**
-- `gissyphus/src/github.rs` — `get_token()` (runs `gh auth token`),
-  `poll_notifications(base_url, token)` (calls GitHub API, returns
-  parsed threads). Takes `base_url` for testability.
-- `test-support/src/fake_github.rs` — `FakeGitHub::start()` spins
-  up axum on `127.0.0.1:0`, serves fixture JSON.
-- `test-support/fixtures/notifications.json` — captured/synthetic
-  GitHub notifications response.
+Completed. Committed as `a87e641`.
 
-**Files changed:**
-- `gissyphus/Cargo.toml` — add `reqwest` with `json` feature.
-- `gissyphus/schema/` — add Toasty schema for `github_threads`.
-- `gissyphus/src/db.rs` — regenerate with new model.
+**Deviations:**
+- No `gissyphus/schema/` directory — Toasty models are defined inline in `db.rs` with `#[derive(toasty::Model)]`, not in separate schema files.
+- Used `reqwest` for HTTP (as planned). FakeGitHub serves fixture JSON and tracks calls for assertions.
 
-**Integration test** (`gissyphus/tests/sync.rs`):
-```rust
-#[tokio::test]
-async fn parse_notifications_into_threads() {
-    let gh = FakeGitHub::start().await;
-    let threads = poll_notifications(&gh.base_url(), "fake-token").await.unwrap();
-    assert!(!threads.is_empty());
-    assert_eq!(threads[0].repo, "octocat/Hello-World");
-    assert!(gh.was_called("GET /notifications"));
-}
-```
+### Step 2b: Background sync task ✅
 
-Note: `poll_notifications` is a pure function (URL + token → parsed
-data), so calling it directly is fine here — no DB involved.
+Completed. Committed as `ea8fb83`.
 
-### Step 2b: Background sync task
+**Deviations:**
+- Implemented `sync_once()` (single poll cycle) rather than the continuous loop. The continuous `run_sync` loop will be added when wiring `acp proxy` mode.
+- Toasty's `GithubThread::filter()` used for upsert lookup (same pattern as notes).
+- `subject_number` set via `Option<i32>` — Toasty handles nullable fields correctly.
 
-**New files:**
-- `gissyphus/src/sync.rs` — `run_sync(db, base_url, token)` async
-  task. Polls notifications in a loop, upserts into `github_threads`,
-  respects `X-Poll-Interval`.
+### Step 2c: query_activity tool ✅
 
-**Files changed:**
-- `gissyphus/src/main.rs` — spawn sync task on the tokio runtime
-  alongside the ACP session (when running `acp proxy`).
+Completed. Committed as `f9f9d24`.
 
-**Integration test** (`gissyphus/tests/sync.rs`):
-```rust
-#[tokio::test]
-async fn sync_upserts_threads() {
-    let h = TestHarness::new();
-    let gh = FakeGitHub::start().await;
-
-    h.sync_once(&gh.base_url(), "fake-token").await.unwrap();
-
-    let out = h.run(&["ls"]).await.unwrap();
-    assert!(out.contains("Hello-World"));
-
-    // Running again doesn't duplicate
-    h.sync_once(&gh.base_url(), "fake-token").await.unwrap();
-    let out2 = h.run(&["ls"]).await.unwrap();
-    // same count
-}
-```
-
-### Step 2c: query_activity tool
-
-**Files changed:**
-- `gissyphus/src/tools.rs` — add `query_activity` handler. Queries
-  `github_threads` with optional scope prefix filter, joins with
-  latest note summary per thread scope.
-- `gissyphus/src/acp.rs` — register `query_activity` in the MCP
-  server.
-
-**Integration test** (`gissyphus/tests/e2e.rs`) — first use of
-ScriptedAgent. This tests the full agent ↔ MCP pipeline, not the
-tool logic (already covered by CLI tests):
-```rust
-#[tokio::test]
-async fn scripted_agent_calls_query_activity() {
-    let h = TestHarness::new();
-    let gh = FakeGitHub::start().await;
-    h.sync_once(&gh.base_url(), "fake-token").await.unwrap();
-
-    let agent = ScriptedAgent::new()
-        .on_prompt(r".*", |_, turn| {
-            turn.call_tool("query_activity", json!({}))
-                .then_text("Done.")
-        });
-
-    h.run_session_with(agent).await.unwrap();
-}
-```
-
-This step also requires building out `ScriptedAgent` in
-`test-support/src/scripted_agent.rs`.
+**Deviations:**
+- ScriptedAgent and MCP wiring deferred to step 3b — `query_activity` is tested via the CLI `ls` path which exercises the same code.
+- Scope matching implemented as a pure function `scope_matches()` with delimiter-aware prefix matching on `/` and `#`.
+- `ls` subcommand now shows note summaries inline when available.
 
 ### Step 3a: Thread detail fetching
 
