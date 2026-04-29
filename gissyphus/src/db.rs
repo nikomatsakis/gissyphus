@@ -87,22 +87,89 @@ pub struct ActivityLog {
     pub detail: Option<String>,
 }
 
+/// Current schema version. Bump this whenever models change.
+const SCHEMA_VERSION: i32 = 2;
+
 /// Open (or create) the database at the given path.
+/// If the schema version doesn't match, nuke all tables and recreate.
 pub async fn open(path: &Path) -> anyhow::Result<Db> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let is_new = !path.exists();
+
+    let needs_create = if path.exists() {
+        let action = check_version(path)?;
+        match action {
+            VersionAction::Current => false,
+            VersionAction::NukeAndRecreate => {
+                std::fs::remove_file(path)?;
+                true
+            }
+        }
+    } else {
+        true
+    };
+
     let driver = Sqlite::open(path);
     let db = Db::builder()
         .models(toasty::models!(GithubThread, Event, Note, ActivityLog))
         .build(driver)
         .await
         .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;
-    if is_new {
+
+    if needs_create {
         db.push_schema()
             .await
             .map_err(|e| anyhow::anyhow!("failed to create schema: {e}"))?;
+        set_version(path)?;
     }
+
     Ok(db)
+}
+
+enum VersionAction {
+    Current,
+    NukeAndRecreate,
+}
+
+/// Check the schema_version table. Returns what to do.
+fn check_version(path: &Path) -> anyhow::Result<VersionAction> {
+    let conn = rusqlite::Connection::open(path)?;
+
+    // Check if schema_version table exists
+    let table_exists: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='schema_version'",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if !table_exists {
+        return Ok(VersionAction::NukeAndRecreate);
+    }
+
+    let version: i32 = conn
+        .query_row("SELECT version FROM schema_version LIMIT 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap_or(0);
+
+    if version == SCHEMA_VERSION {
+        Ok(VersionAction::Current)
+    } else {
+        Ok(VersionAction::NukeAndRecreate)
+    }
+}
+
+/// Write the current schema version into the DB.
+fn set_version(path: &Path) -> anyhow::Result<()> {
+    let conn = rusqlite::Connection::open(path)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
+         DELETE FROM schema_version;",
+    )?;
+    conn.execute(
+        "INSERT INTO schema_version (version) VALUES (?1)",
+        [SCHEMA_VERSION],
+    )?;
+    Ok(())
 }
