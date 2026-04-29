@@ -103,8 +103,13 @@ impl Gissyphus {
                         .as_deref()
                         .map(|s| format!(" [{s}]"))
                         .unwrap_or_default();
+                    let labels = if t.labels.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {{{}}}", t.labels.join(", "))
+                    };
                     out.push_str(&format!(
-                        "{unread} {}/{num} {} [{}]{status}{follow_up}{summary}{note}\n",
+                        "{unread} {}/{num} {} [{}]{status}{follow_up}{labels}{summary}{note}\n",
                         t.repo, t.subject_title, t.reason
                     ));
                 }

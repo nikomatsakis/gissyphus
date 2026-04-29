@@ -457,3 +457,17 @@ async fn ls_combined_filters() {
         "should exclude subscribed thread: {out}"
     );
 }
+
+#[tokio::test]
+async fn ls_shows_labels() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h.run(&["ls"]).await.unwrap();
+    assert!(
+        out.contains("{bug, help wanted}"),
+        "expected issue labels in: {out}"
+    );
+    assert!(out.contains("{enhancement}"), "expected PR label in: {out}");
+}
