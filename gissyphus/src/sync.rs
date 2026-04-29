@@ -1,13 +1,109 @@
 use toasty::Db;
 
-use crate::db::GithubThread;
+use crate::db::{GithubSubject, GithubThread};
 use crate::github::{self, NotificationThread};
 
 /// Run one sync cycle: poll notifications and upsert into the database.
 pub async fn sync_once(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
     let threads = github::poll_notifications(base_url).await?;
     for t in threads {
+        let needs_subject_refresh = check_needs_subject_refresh(db, &t).await?;
         upsert_thread(db, &t).await?;
+        if needs_subject_refresh {
+            refresh_subject(db, base_url, &t).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Check if the thread's updated_at differs from what we have stored.
+async fn check_needs_subject_refresh(db: &mut Db, t: &NotificationThread) -> anyhow::Result<bool> {
+    // Only fetch subjects for PRs and Issues
+    if t.subject_type != "PullRequest" && t.subject_type != "Issue" {
+        return Ok(false);
+    }
+
+    let existing = GithubThread::filter(GithubThread::fields().github_id().eq(&t.github_id))
+        .first()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    match existing {
+        None => Ok(true), // New thread, always fetch
+        Some(row) => Ok(row.updated_at != t.updated_at),
+    }
+}
+
+/// Fetch and upsert subject metadata for a thread.
+async fn refresh_subject(
+    db: &mut Db,
+    base_url: &str,
+    t: &NotificationThread,
+) -> anyhow::Result<()> {
+    let number = match t.subject_number {
+        Some(n) => n,
+        None => return Ok(()),
+    };
+    let (owner, repo) = t
+        .repo
+        .split_once('/')
+        .ok_or_else(|| anyhow::anyhow!("invalid repo: {}", t.repo))?;
+
+    let meta = match t.subject_type.as_str() {
+        "PullRequest" => github::fetch_pull_request(base_url, owner, repo, number).await?,
+        "Issue" => github::fetch_issue(base_url, owner, repo, number).await?,
+        _ => return Ok(()),
+    };
+
+    upsert_subject(db, &t.repo, number, &meta).await
+}
+
+pub async fn upsert_subject(
+    db: &mut Db,
+    repo: &str,
+    number: i32,
+    meta: &github::SubjectMetadata,
+) -> anyhow::Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let labels_json = serde_json::to_string(&meta.labels)?;
+    let assignees_json = serde_json::to_string(&meta.assignees)?;
+
+    let existing = GithubSubject::filter(
+        GithubSubject::fields()
+            .repo()
+            .eq(repo)
+            .and(GithubSubject::fields().number().eq(number)),
+    )
+    .first()
+    .exec(db)
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if let Some(mut row) = existing {
+        row.update()
+            .status(&meta.status)
+            .author(meta.author.clone())
+            .labels(&labels_json)
+            .draft(meta.draft)
+            .assignees(&assignees_json)
+            .fetched_at(&now)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    } else {
+        GithubSubject::create()
+            .repo(repo)
+            .number(number)
+            .status(&meta.status)
+            .author(meta.author.clone())
+            .labels(&labels_json)
+            .draft(meta.draft)
+            .assignees(&assignees_json)
+            .fetched_at(&now)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
     }
     Ok(())
 }

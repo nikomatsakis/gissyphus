@@ -1,0 +1,12 @@
+{
+  "number": 42,
+  "state": "open",
+  "merged": false,
+  "draft": false,
+  "title": "Add feature X",
+  "user": { "login": "octocat" },
+  "labels": [
+    { "name": "enhancement" }
+  ],
+  "assignees": []
+}

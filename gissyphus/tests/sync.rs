@@ -148,3 +148,38 @@ async fn log_command_shows_activity() {
     assert!(out.contains("noted"), "expected 'noted' in: {out}");
     assert!(out.contains("viewed"), "expected 'viewed' in: {out}");
 }
+
+#[tokio::test]
+async fn sync_populates_subjects() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // ls should show status for both threads
+    let out = h.run(&["ls"]).await.unwrap();
+    assert!(out.contains("(open)"), "expected status in: {out}");
+
+    // Verify the PR endpoint was called
+    assert!(
+        gh.was_called("GET /repos/:owner/:repo/pulls/:number"),
+        "should have fetched PR metadata"
+    );
+    // Verify the issue endpoint was called
+    assert!(
+        gh.was_called("GET /repos/:owner/:repo/issues/:number"),
+        "should have fetched issue metadata"
+    );
+}
+
+#[tokio::test]
+async fn show_fetches_subject_if_missing() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h
+        .get_thread_detail("github:octocat/Hello-World#123", gh.base_url())
+        .await
+        .unwrap();
+    assert!(out.contains("(open)"), "expected status in show: {out}");
+}

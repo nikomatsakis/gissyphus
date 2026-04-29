@@ -151,3 +151,115 @@ pub async fn fetch_issue_comments(
     };
     parse_comments(&json)
 }
+
+/// Metadata for a PR or issue.
+#[derive(Debug, Clone)]
+pub struct SubjectMetadata {
+    pub status: String,
+    pub author: Option<String>,
+    pub labels: Vec<String>,
+    pub draft: bool,
+    pub assignees: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ApiPullRequest {
+    state: String,
+    merged: Option<bool>,
+    draft: Option<bool>,
+    user: Option<ApiUser>,
+    labels: Option<Vec<ApiLabel>>,
+    assignees: Option<Vec<ApiUser>>,
+}
+
+#[derive(Deserialize)]
+struct ApiIssue {
+    state: String,
+    user: Option<ApiUser>,
+    labels: Option<Vec<ApiLabel>>,
+    assignees: Option<Vec<ApiUser>>,
+}
+
+#[derive(Deserialize)]
+struct ApiLabel {
+    name: String,
+}
+
+fn parse_pr_metadata(json: &str) -> anyhow::Result<SubjectMetadata> {
+    let pr: ApiPullRequest = serde_json::from_str(json)?;
+    let status = if pr.merged.unwrap_or(false) {
+        "merged"
+    } else {
+        &pr.state
+    };
+    Ok(SubjectMetadata {
+        status: status.to_string(),
+        author: pr.user.map(|u| u.login),
+        labels: pr
+            .labels
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| l.name)
+            .collect(),
+        draft: pr.draft.unwrap_or(false),
+        assignees: pr
+            .assignees
+            .unwrap_or_default()
+            .into_iter()
+            .map(|u| u.login)
+            .collect(),
+    })
+}
+
+fn parse_issue_metadata(json: &str) -> anyhow::Result<SubjectMetadata> {
+    let issue: ApiIssue = serde_json::from_str(json)?;
+    Ok(SubjectMetadata {
+        status: issue.state.clone(),
+        author: issue.user.map(|u| u.login),
+        labels: issue
+            .labels
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| l.name)
+            .collect(),
+        draft: false,
+        assignees: issue
+            .assignees
+            .unwrap_or_default()
+            .into_iter()
+            .map(|u| u.login)
+            .collect(),
+    })
+}
+
+/// Fetch PR metadata from GitHub.
+pub async fn fetch_pull_request(
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    number: i32,
+) -> anyhow::Result<SubjectMetadata> {
+    let endpoint = format!("/repos/{owner}/{repo}/pulls/{number}");
+    let json = if base_url == GITHUB_API {
+        gh_api(&endpoint)?
+    } else {
+        reqwest_get(&format!("{base_url}{endpoint}")).await?
+    };
+    parse_pr_metadata(&json)
+}
+
+/// Fetch issue metadata from GitHub.
+pub async fn fetch_issue(
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    number: i32,
+) -> anyhow::Result<SubjectMetadata> {
+    let endpoint = format!("/repos/{owner}/{repo}/issues/{number}");
+    let json = if base_url == GITHUB_API {
+        gh_api(&endpoint)?
+    } else {
+        reqwest_get(&format!("{base_url}{endpoint}")).await?
+    };
+    parse_issue_metadata(&json)
+}

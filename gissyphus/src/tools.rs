@@ -1,6 +1,6 @@
 use toasty::Db;
 
-use crate::db::{ActivityLog, Event, GithubThread, Note};
+use crate::db::{ActivityLog, Event, GithubSubject, GithubThread, Note};
 
 /// Save or update a note at the given scope.
 pub async fn save_note(
@@ -99,6 +99,8 @@ pub struct ActivityItem {
     pub updated_at: String,
     pub new_event_count: usize,
     pub note_summary: Option<String>,
+    pub subject_status: Option<String>,
+    pub labels: Vec<String>,
 }
 
 /// Convert a GithubThread to its scope string: `github:owner/repo#number`
@@ -136,10 +138,19 @@ pub async fn query_activity(
         .exec(db)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let subjects = GithubSubject::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let note_map: std::collections::HashMap<&str, &str> = notes
         .iter()
         .map(|n| (n.scope.as_str(), n.summary.as_str()))
+        .collect();
+
+    let subject_map: std::collections::HashMap<(&str, i32), &GithubSubject> = subjects
+        .iter()
+        .map(|s| ((s.repo.as_str(), s.number), s))
         .collect();
 
     let mut items = Vec::new();
@@ -165,6 +176,9 @@ pub async fn query_activity(
                         .is_none_or(|seen| e.created_at.as_str() > seen.as_str())
             })
             .count();
+        let subject = t
+            .subject_number
+            .and_then(|n| subject_map.get(&(t.repo.as_str(), n)));
         items.push(ActivityItem {
             repo: t.repo.clone(),
             subject_type: t.subject_type.clone(),
@@ -175,6 +189,10 @@ pub async fn query_activity(
             updated_at: t.updated_at.clone(),
             new_event_count,
             note_summary: note_map.get(ts.as_str()).map(|s| s.to_string()),
+            subject_status: subject.map(|s| s.status.clone()),
+            labels: subject
+                .and_then(|s| serde_json::from_str(&s.labels).ok())
+                .unwrap_or_default(),
         });
     }
     Ok(items)
@@ -190,6 +208,7 @@ pub struct ThreadDetail {
     pub reason: String,
     pub unread: bool,
     pub updated_at: String,
+    pub subject_status: Option<String>,
     pub note: Option<NoteDetail>,
     pub events: Vec<EventDetail>,
 }
@@ -300,6 +319,40 @@ pub async fn get_thread_detail(
         details: n.details,
     });
 
+    // Load or fetch subject metadata
+    let subject_status = if thread.subject_type == "PullRequest" || thread.subject_type == "Issue" {
+        let existing = GithubSubject::filter(
+            GithubSubject::fields()
+                .repo()
+                .eq(&full_repo)
+                .and(GithubSubject::fields().number().eq(number)),
+        )
+        .first()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        match existing {
+            Some(s) => Some(s.status.clone()),
+            None => {
+                // Fetch and store
+                let (owner, repo) = full_repo.split_once('/').unwrap();
+                let meta = match thread.subject_type.as_str() {
+                    "PullRequest" => {
+                        crate::github::fetch_pull_request(github_base_url, owner, repo, number)
+                            .await?
+                    }
+                    _ => crate::github::fetch_issue(github_base_url, owner, repo, number).await?,
+                };
+                let status = meta.status.clone();
+                crate::sync::upsert_subject(db, &full_repo, number, &meta).await?;
+                Some(status)
+            }
+        }
+    } else {
+        None
+    };
+
     // Log "viewed" action
     ActivityLog::create()
         .timestamp(&now)
@@ -317,6 +370,7 @@ pub async fn get_thread_detail(
         reason: thread.reason,
         unread: thread.unread,
         updated_at: thread.updated_at,
+        subject_status,
         note,
         events: events
             .iter()

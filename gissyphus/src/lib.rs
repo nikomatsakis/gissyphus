@@ -46,13 +46,18 @@ impl Gissyphus {
                         .map(|n| format!("#{n}"))
                         .unwrap_or_default();
                     let unread = if t.unread { "●" } else { " " };
+                    let status = t
+                        .subject_status
+                        .as_deref()
+                        .map(|s| format!(" ({s})"))
+                        .unwrap_or_default();
                     let note = t
                         .note_summary
                         .as_deref()
                         .map(|s| format!(" — {s}"))
                         .unwrap_or_default();
                     out.push_str(&format!(
-                        "{unread} {}/{num} {} [{}]{note}\n",
+                        "{unread} {}/{num} {} [{}]{status}{note}\n",
                         t.repo, t.subject_title, t.reason
                     ));
                 }
@@ -61,8 +66,13 @@ impl Gissyphus {
             ToolCommand::Show { scope } => {
                 let detail =
                     tools::get_thread_detail(&mut self.db, scope, &self.github_base_url).await?;
+                let status = detail
+                    .subject_status
+                    .as_deref()
+                    .map(|s| format!(" ({s})"))
+                    .unwrap_or_default();
                 let mut out = format!(
-                    "{} {} — {} [{}]\n",
+                    "{} {} — {} [{}]{status}\n",
                     detail.repo,
                     detail
                         .subject_number

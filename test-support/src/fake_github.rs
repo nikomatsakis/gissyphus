@@ -5,6 +5,8 @@ use tokio::net::TcpListener;
 
 const NOTIFICATIONS_FIXTURE: &str = include_str!("../fixtures/notifications.json");
 const ISSUE_COMMENTS_FIXTURE: &str = include_str!("../fixtures/issue_comments.json");
+const ISSUE_FIXTURE: &str = include_str!("../fixtures/issue.json");
+const PULL_REQUEST_FIXTURE: &str = include_str!("../fixtures/pull_request.json");
 
 #[derive(Clone)]
 struct AppState {
@@ -28,6 +30,11 @@ impl FakeGitHub {
             .route(
                 "/repos/{owner}/{repo}/issues/{number}/comments",
                 get(handle_issue_comments),
+            )
+            .route("/repos/{owner}/{repo}/issues/{number}", get(handle_issue))
+            .route(
+                "/repos/{owner}/{repo}/pulls/{number}",
+                get(handle_pull_request),
             )
             .with_state(state.clone());
 
@@ -95,4 +102,24 @@ async fn handle_issue_comments(State(state): State<AppState>) -> impl IntoRespon
         axum::http::StatusCode::OK,
         ISSUE_COMMENTS_FIXTURE.to_string(),
     )
+}
+
+async fn handle_issue(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/issues/:number".to_string());
+
+    (axum::http::StatusCode::OK, ISSUE_FIXTURE.to_string())
+}
+
+async fn handle_pull_request(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/pulls/:number".to_string());
+
+    (axum::http::StatusCode::OK, PULL_REQUEST_FIXTURE.to_string())
 }

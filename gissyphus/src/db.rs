@@ -87,8 +87,39 @@ pub struct ActivityLog {
     pub detail: Option<String>,
 }
 
+#[derive(Debug, toasty::Model)]
+pub struct GithubSubject {
+    #[key]
+    #[auto]
+    pub id: i32,
+
+    /// "owner/repo"
+    pub repo: String,
+
+    /// Issue/PR number
+    pub number: i32,
+
+    /// "open", "closed", "merged"
+    pub status: String,
+
+    /// PR/issue author login
+    pub author: Option<String>,
+
+    /// JSON array of label names
+    pub labels: String,
+
+    /// Whether this is a draft PR
+    pub draft: bool,
+
+    /// JSON array of assignee logins
+    pub assignees: String,
+
+    /// When we last fetched this subject
+    pub fetched_at: String,
+}
+
 /// Current schema version. Bump this whenever models change.
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 /// Open (or create) the database at the given path.
 /// If the schema version doesn't match, nuke all tables and recreate.
@@ -112,7 +143,13 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
 
     let driver = Sqlite::open(path);
     let db = Db::builder()
-        .models(toasty::models!(GithubThread, Event, Note, ActivityLog))
+        .models(toasty::models!(
+            GithubThread,
+            Event,
+            Note,
+            ActivityLog,
+            GithubSubject
+        ))
         .build(driver)
         .await
         .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;

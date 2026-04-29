@@ -1,0 +1,13 @@
+{
+  "number": 123,
+  "state": "open",
+  "title": "Greetings",
+  "user": { "login": "octocat" },
+  "labels": [
+    { "name": "bug" },
+    { "name": "help wanted" }
+  ],
+  "assignees": [
+    { "login": "octocat" }
+  ]
+}
