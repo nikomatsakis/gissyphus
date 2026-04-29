@@ -41,14 +41,17 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let is_new = !path.exists();
     let driver = Sqlite::open(path);
     let db = Db::builder()
         .models(toasty::models!(Note, ActivityLog))
         .build(driver)
         .await
         .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;
-    db.push_schema()
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to create schema: {e}"))?;
+    if is_new {
+        db.push_schema()
+            .await
+            .map_err(|e| anyhow::anyhow!("failed to create schema: {e}"))?;
+    }
     Ok(db)
 }

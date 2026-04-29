@@ -1131,6 +1131,7 @@ dependencies = [
  "agent-client-protocol-conductor",
  "agent-client-protocol-tokio",
  "anyhow",
+ "chrono",
  "clap",
  "dirs",
  "schemars 1.2.1",

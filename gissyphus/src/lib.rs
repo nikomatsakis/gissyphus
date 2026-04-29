@@ -1,30 +1,82 @@
 pub mod config;
 pub mod db;
+pub mod tools;
 
-use std::path::PathBuf;
+use std::path::Path;
 
 /// Run a gissyphus CLI command. Returns the output as a string.
-/// Used by both main.rs and integration tests.
 pub async fn run(args: &[&str]) -> anyhow::Result<String> {
     use clap::Parser;
 
-    // Build a full argv: ["gissyphus", ...args]
     let full_args: Vec<&str> = std::iter::once("gissyphus")
         .chain(args.iter().copied())
         .collect();
     let cli = config::Cli::try_parse_from(full_args)?;
     let db_path = cli.db_path();
 
-    // Ensure parent dir exists
-    if let Some(parent) = db_path.parent() {
-        std::fs::create_dir_all(parent)?;
+    match &cli.command {
+        Some(cmd) => dispatch(cmd, &db_path).await,
+        None => Ok("gissyphus: no subcommand specified".to_string()),
     }
-
-    dispatch(&cli, &db_path).await
 }
 
-async fn dispatch(cli: &config::Cli, db_path: &PathBuf) -> anyhow::Result<String> {
-    // For now, just return a placeholder. Step 1c/1d will wire real subcommands.
-    let _ = (cli, db_path);
-    Ok("no subcommand".to_string())
+async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<String> {
+    let mut db = db::open(db_path).await?;
+
+    match cmd {
+        config::Command::Note {
+            scope,
+            summary,
+            details,
+        } => {
+            let details = details.as_deref().unwrap_or("");
+            let note = tools::save_note(&mut db, scope, summary, details).await?;
+            Ok(format!("Saved note at {}: {}", note.scope, note.summary))
+        }
+        config::Command::Notes { scope } => match scope {
+            Some(s) => match tools::get_notes(&mut db, s).await? {
+                Some(note) => {
+                    let mut out = format!("[{}] {}\n", note.scope, note.summary);
+                    if !note.details.is_empty() {
+                        out.push_str(&note.details);
+                        out.push('\n');
+                    }
+                    Ok(out)
+                }
+                None => Ok(format!("No note at scope: {s}\n")),
+            },
+            None => {
+                let notes = tools::list_notes(&mut db).await?;
+                if notes.is_empty() {
+                    return Ok("No notes.\n".to_string());
+                }
+                let mut out = String::new();
+                for n in &notes {
+                    out.push_str(&format!("[{}] {}\n", n.scope, n.summary));
+                }
+                Ok(out)
+            }
+        },
+        config::Command::DeleteNote { scope } => {
+            tools::delete_notes(&mut db, scope).await?;
+            Ok(format!("Deleted note at scope: {scope}\n"))
+        }
+        config::Command::Dump => {
+            let notes = tools::list_notes(&mut db).await?;
+            let notes_json: Vec<serde_json::Value> = notes
+                .iter()
+                .map(|n| {
+                    serde_json::json!({
+                        "scope": n.scope,
+                        "summary": n.summary,
+                        "details": n.details,
+                        "created_at": n.created_at,
+                        "updated_at": n.updated_at,
+                    })
+                })
+                .collect();
+            let dump = serde_json::json!({ "notes": notes_json });
+            Ok(serde_json::to_string_pretty(&dump)?)
+        }
+    }
 }
