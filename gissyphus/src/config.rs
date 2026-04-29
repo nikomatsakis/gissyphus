@@ -20,6 +20,22 @@ pub struct Cli {
     /// Path to config file
     #[arg(long)]
     pub config: Option<PathBuf>,
+
+    /// Path to SQLite database file
+    #[arg(long)]
+    pub db: Option<PathBuf>,
+}
+
+impl Cli {
+    /// Resolve the database path: --db flag, or default location.
+    pub fn db_path(&self) -> PathBuf {
+        self.db.clone().unwrap_or_else(|| {
+            dirs::data_local_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("gissyphus")
+                .join("gissyphus.db")
+        })
+    }
 }
 
 /// How to launch the agent.

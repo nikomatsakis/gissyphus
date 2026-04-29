@@ -2920,6 +2920,8 @@ dependencies = [
 name = "test-support"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "gissyphus",
  "serde_json",
  "tempfile",
 ]

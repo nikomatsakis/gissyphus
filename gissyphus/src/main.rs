@@ -1,8 +1,7 @@
 mod acp;
-mod config;
 
 use clap::Parser;
-use config::Cli;
+use gissyphus::config::Cli;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 
@@ -33,7 +32,6 @@ fn main() -> anyhow::Result<()> {
     let _cli = Cli::parse();
 
     // Subcommand dispatch will be wired in step 1d.
-    // For now, just print a placeholder.
     eprintln!("gissyphus: no subcommand specified (not yet implemented)");
     Ok(())
 }
