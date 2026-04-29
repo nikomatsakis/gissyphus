@@ -259,7 +259,7 @@ impl Gissyphus {
                 let content = github::fetch_content_by_url(&self.github_base_url, url).await?;
                 let author = content.author.as_deref().unwrap_or("unknown");
                 Ok(format!(
-                    "### {} by @{author}\n[View on GitHub]({url})\n\n{}\n",
+                    "### [{} by @{author}]({url})\n\n{}\n",
                     content.content_type, content.body
                 ))
             }
