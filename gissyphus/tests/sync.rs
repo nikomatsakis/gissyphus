@@ -16,3 +16,29 @@ async fn parse_notifications_into_threads() {
     assert_eq!(threads[1].subject_number, Some(42));
     assert!(gh.was_called("GET /notifications"));
 }
+
+#[tokio::test]
+async fn sync_upserts_threads() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+
+    let out = h.run(&["ls"]).await.unwrap();
+    assert!(
+        out.contains("Hello-World"),
+        "expected Hello-World in: {out}"
+    );
+    assert!(
+        out.contains("Spoon-Knife"),
+        "expected Spoon-Knife in: {out}"
+    );
+
+    // Running again doesn't duplicate
+    h.sync_once(gh.base_url(), "fake-token").await.unwrap();
+    let out2 = h.run(&["ls"]).await.unwrap();
+    // Count lines — should be same as before (2 threads)
+    let count1 = out.lines().filter(|l| !l.is_empty()).count();
+    let count2 = out2.lines().filter(|l| !l.is_empty()).count();
+    assert_eq!(count1, count2, "sync should not duplicate threads");
+}

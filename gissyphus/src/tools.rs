@@ -78,3 +78,11 @@ pub async fn list_notes(db: &mut Db) -> anyhow::Result<Vec<Note>> {
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
+
+/// List all github threads (for ls command).
+pub async fn list_threads(db: &mut Db) -> anyhow::Result<Vec<crate::db::GithubThread>> {
+    crate::db::GithubThread::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}

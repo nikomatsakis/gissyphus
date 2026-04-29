@@ -31,6 +31,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// List active threads (query_activity)
+    Ls { scope: Option<String> },
     /// Save a note at a scope
     Note {
         scope: String,

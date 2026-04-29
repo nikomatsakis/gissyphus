@@ -23,4 +23,11 @@ impl TestHarness {
         full_args.extend_from_slice(args);
         gissyphus::run(&full_args).await
     }
+
+    /// Run one sync cycle against a fake GitHub server.
+    pub async fn sync_once(&self, base_url: &str, token: &str) -> anyhow::Result<()> {
+        let db_path = std::path::PathBuf::from(self.db_path());
+        let mut db = gissyphus::db::open(&db_path).await?;
+        gissyphus::sync::sync_once(&mut db, base_url, token).await
+    }
 }
