@@ -1142,6 +1142,7 @@ dependencies = [
  "toasty",
  "toasty-driver-sqlite",
  "tokio",
+ "tokio-util",
  "toml",
  "tracing",
  "tracing-appender",

@@ -3,12 +3,15 @@ pub mod config;
 mod acp;
 mod db;
 mod github;
+mod mcp;
 mod sync;
 mod tools;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use toasty::Db;
+use tokio::sync::Mutex;
 
 /// Central state for gissyphus. Owns the database and GitHub base URL.
 pub struct Gissyphus {
@@ -223,6 +226,30 @@ impl Gissyphus {
     pub async fn sync_once(&mut self) -> anyhow::Result<()> {
         sync::sync_once(&mut self.db, &self.github_base_url).await
     }
+
+    /// Build an MCP server backed by this Gissyphus instance.
+    /// Generic over the counterpart role R (Conductor for ACP, mcp::Client for standalone).
+    pub fn build_mcp_server<R: agent_client_protocol::Role>(
+        gissyphus: Arc<Mutex<Self>>,
+    ) -> agent_client_protocol::mcp_server::McpServer<
+        R,
+        impl agent_client_protocol::RunWithConnectionTo<R>,
+    > {
+        mcp::build_mcp_server(gissyphus)
+    }
+}
+
+type StdioByteStreams = agent_client_protocol::ByteStreams<
+    tokio_util::compat::Compat<tokio::io::Stdout>,
+    tokio_util::compat::Compat<tokio::io::Stdin>,
+>;
+
+fn stdio_byte_streams() -> StdioByteStreams {
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+    agent_client_protocol::ByteStreams::new(
+        tokio::io::stdout().compat_write(),
+        tokio::io::stdin().compat(),
+    )
 }
 
 /// Run a gissyphus CLI command. Returns the output as a string.
@@ -245,6 +272,16 @@ pub async fn run(args: &[&str]) -> anyhow::Result<String> {
             }
             let agent_config = config::FileConfig::load(&cli)?;
             acp::run_session(agent_config).await?;
+            Ok(String::new())
+        }
+        Some(config::Command::Mcp) => {
+            use agent_client_protocol::{ConnectTo, role::mcp};
+
+            let server = Gissyphus::build_mcp_server::<mcp::Client>(Arc::new(Mutex::new(g)));
+            server
+                .connect_to(stdio_byte_streams())
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             Ok(String::new())
         }
         Some(config::Command::Tool(tool_cmd)) => g.dispatch(tool_cmd).await,

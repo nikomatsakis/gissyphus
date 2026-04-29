@@ -42,6 +42,8 @@ pub enum Command {
         #[arg(long)]
         agent_mode: bool,
     },
+    /// Run standalone MCP server over stdio
+    Mcp,
     /// MCP-dispatchable tool commands (also available as CLI subcommands)
     #[command(flatten)]
     Tool(ToolCommand),
