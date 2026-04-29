@@ -157,7 +157,24 @@ impl Gissyphus {
                 let note = tools::save_note(&mut self.db, scope, summary, details).await?;
                 Ok(format!("Saved note at {}: {}", note.scope, note.summary))
             }
-            ToolCommand::Notes { scope } => match scope {
+            ToolCommand::Notes {
+                scope,
+                with_parents,
+            } => match scope {
+                Some(s) if *with_parents => {
+                    let notes = tools::get_notes_with_parents(&mut self.db, s).await?;
+                    if notes.is_empty() {
+                        return Ok(format!("No notes at or above scope: {s}\n"));
+                    }
+                    let mut out = String::new();
+                    for n in &notes {
+                        out.push_str(&format!("[{}] {}\n", n.scope, n.summary));
+                        if !n.details.is_empty() {
+                            out.push_str(&format!("  {}\n", n.details));
+                        }
+                    }
+                    Ok(out)
+                }
                 Some(s) => match tools::get_notes(&mut self.db, s).await? {
                     Some(note) => {
                         let mut out = format!("[{}] {}\n", note.scope, note.summary);

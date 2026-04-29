@@ -61,6 +61,35 @@ pub async fn get_notes(db: &mut Db, scope: &str) -> anyhow::Result<Option<Note>>
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
+/// Get notes at a scope and all ancestor scopes.
+/// e.g. `github:rust-lang/rust#123` checks that scope, then
+/// `github:rust-lang/rust`, `github:rust-lang`, and `global`.
+pub async fn get_notes_with_parents(db: &mut Db, scope: &str) -> anyhow::Result<Vec<Note>> {
+    let scopes = ancestor_scopes(scope);
+    let all_notes = list_notes(db).await?;
+    Ok(all_notes
+        .into_iter()
+        .filter(|n| scopes.iter().any(|s| s == &n.scope))
+        .collect())
+}
+
+/// Return a scope and all its ancestors.
+fn ancestor_scopes(scope: &str) -> Vec<String> {
+    let mut scopes = vec![scope.to_string()];
+    let mut s = scope.to_string();
+    // Walk up: strip after last `#`, then last `/`
+    for delim in ['#', '/', ':'] {
+        if let Some(pos) = s.rfind(delim) {
+            s = s[..pos].to_string();
+            scopes.push(s.clone());
+        }
+    }
+    if !scopes.iter().any(|s| s == "global") {
+        scopes.push("global".to_string());
+    }
+    scopes
+}
+
 /// Delete the note at an exact scope.
 pub async fn delete_notes(db: &mut Db, scope: &str) -> anyhow::Result<()> {
     Note::filter(Note::fields().scope().eq(scope))

@@ -75,3 +75,44 @@ async fn dump_includes_notes() {
     assert_eq!(v["notes"].as_array().unwrap().len(), 1);
     assert_eq!(v["notes"][0]["summary"], "hello");
 }
+
+#[tokio::test]
+async fn notes_with_parents() {
+    let h = TestHarness::new();
+    h.run(&["note", "global", "Global rule", ""]).await.unwrap();
+    h.run(&["note", "github:rust-lang", "Org rule", ""])
+        .await
+        .unwrap();
+    h.run(&["note", "github:rust-lang/rust", "Repo rule", ""])
+        .await
+        .unwrap();
+    h.run(&["note", "github:rust-lang/rust#123", "Thread note", ""])
+        .await
+        .unwrap();
+
+    // --with-parents from thread scope should return all 4
+    let out = h
+        .run(&["notes", "--with-parents", "github:rust-lang/rust#123"])
+        .await
+        .unwrap();
+    assert!(
+        out.contains("Thread note"),
+        "expected thread note in: {out}"
+    );
+    assert!(out.contains("Repo rule"), "expected repo note in: {out}");
+    assert!(out.contains("Org rule"), "expected org note in: {out}");
+    assert!(
+        out.contains("Global rule"),
+        "expected global note in: {out}"
+    );
+
+    // --with-parents from repo scope should return 3 (no thread note)
+    let out = h
+        .run(&["notes", "--with-parents", "github:rust-lang/rust"])
+        .await
+        .unwrap();
+    assert!(out.contains("Repo rule"));
+    assert!(out.contains("Org rule"));
+    assert!(out.contains("Global rule"));
+    assert!(!out.contains("Thread note"));
+}

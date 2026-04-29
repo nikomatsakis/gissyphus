@@ -54,6 +54,7 @@ async fn schema_version_current_is_noop() {
         let out = g
             .dispatch(&gissyphus::config::ToolCommand::Notes {
                 scope: Some("global".to_string()),
+                with_parents: false,
             })
             .await
             .unwrap();
@@ -91,6 +92,7 @@ async fn schema_version_mismatch_nukes_db() {
         let out = g
             .dispatch(&gissyphus::config::ToolCommand::Notes {
                 scope: Some("global".to_string()),
+                with_parents: false,
             })
             .await
             .unwrap();

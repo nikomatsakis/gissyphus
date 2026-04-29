@@ -95,7 +95,12 @@ pub enum ToolCommand {
         details: Option<String>,
     },
     /// List notes (all or at a specific scope)
-    Notes { scope: Option<String> },
+    Notes {
+        scope: Option<String>,
+        /// Also return notes at all ancestor scopes
+        #[arg(long)]
+        with_parents: bool,
+    },
     /// Delete a note at a scope
     DeleteNote { scope: String },
     /// Show activity log
