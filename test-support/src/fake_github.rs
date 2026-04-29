@@ -40,6 +40,22 @@ impl FakeGitHub {
                 "/repos/{owner}/{repo}/pulls/{number}",
                 get(handle_pull_request),
             )
+            .route(
+                "/repos/{owner}/{repo}/pulls/{number}/comments",
+                get(handle_pr_review_comments),
+            )
+            .route(
+                "/repos/{owner}/{repo}/pulls/{number}/reviews",
+                get(handle_pr_reviews),
+            )
+            .route(
+                "/repos/{owner}/{repo}/pulls/comments/{id}",
+                get(handle_single_review_comment),
+            )
+            .route(
+                "/repos/{owner}/{repo}/pulls/{number}/reviews/{id}",
+                get(handle_single_review),
+            )
             .with_state(state.clone());
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -140,4 +156,56 @@ async fn handle_pull_request(State(state): State<AppState>) -> impl IntoResponse
         .push("GET /repos/:owner/:repo/pulls/:number".to_string());
 
     (axum::http::StatusCode::OK, PULL_REQUEST_FIXTURE.to_string())
+}
+
+async fn handle_pr_review_comments(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/pulls/:number/comments".to_string());
+
+    (
+        axum::http::StatusCode::OK,
+        r#"[{"id": 1001, "user": {"login": "reviewer"}, "body": "Nit: rename this variable", "created_at": "2024-11-08T12:00:00Z"}]"#.to_string(),
+    )
+}
+
+async fn handle_pr_reviews(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/pulls/:number/reviews".to_string());
+
+    (
+        axum::http::StatusCode::OK,
+        r#"[{"id": 2001, "user": {"login": "reviewer"}, "body": "LGTM with one nit", "created_at": "2024-11-08T11:00:00Z"}]"#.to_string(),
+    )
+}
+
+async fn handle_single_review_comment(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/pulls/comments/:id".to_string());
+
+    (
+        axum::http::StatusCode::OK,
+        r#"{"id": 1001, "user": {"login": "reviewer"}, "body": "Nit: rename this variable", "created_at": "2024-11-08T12:00:00Z"}"#.to_string(),
+    )
+}
+
+async fn handle_single_review(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /repos/:owner/:repo/pulls/:number/reviews/:id".to_string());
+
+    (
+        axum::http::StatusCode::OK,
+        r#"{"id": 2001, "user": {"login": "reviewer"}, "body": "LGTM with one nit", "created_at": "2024-11-08T11:00:00Z"}"#.to_string(),
+    )
 }

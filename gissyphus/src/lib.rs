@@ -145,12 +145,27 @@ impl Gissyphus {
                     for e in &detail.events {
                         let author = e.author.as_deref().unwrap_or("unknown");
                         let body = e.body.as_deref().unwrap_or("");
+                        let num = detail.subject_number.unwrap_or(0);
                         let url = e.github_id.as_ref().map(|id| {
-                            format!(
-                                "https://github.com/{}/issues/{}#issuecomment-{id}",
-                                detail.repo,
-                                detail.subject_number.unwrap_or(0)
-                            )
+                            let kind_path = if detail.subject_type == "PullRequest" {
+                                "pull"
+                            } else {
+                                "issues"
+                            };
+                            match e.kind.as_str() {
+                                "review_comment" => format!(
+                                    "https://github.com/{}/{kind_path}/{num}#discussion_r{id}",
+                                    detail.repo
+                                ),
+                                "review" => format!(
+                                    "https://github.com/{}/{kind_path}/{num}#pullrequestreview-{id}",
+                                    detail.repo
+                                ),
+                                _ => format!(
+                                    "https://github.com/{}/issues/{num}#issuecomment-{id}",
+                                    detail.repo
+                                ),
+                            }
                         });
                         let url_str = url
                             .as_deref()

@@ -20,6 +20,7 @@ pub struct NotificationThread {
 #[derive(Debug, Clone)]
 pub struct Comment {
     pub github_id: String,
+    pub kind: String,
     pub author: Option<String>,
     pub body: String,
     pub created_at: String,
@@ -88,12 +89,13 @@ fn parse_notifications(json: &str) -> anyhow::Result<Vec<NotificationThread>> {
         .collect())
 }
 
-fn parse_comments(json: &str) -> anyhow::Result<Vec<Comment>> {
+fn parse_comments(json: &str, kind: &str) -> anyhow::Result<Vec<Comment>> {
     let comments: Vec<ApiComment> = serde_json::from_str(json)?;
     Ok(comments
         .into_iter()
         .map(|c| Comment {
             github_id: c.id.to_string(),
+            kind: kind.to_string(),
             author: c.user.map(|u| u.login),
             body: c.body.unwrap_or_default(),
             created_at: c.created_at,
@@ -149,7 +151,39 @@ pub async fn fetch_issue_comments(
     } else {
         reqwest_get(&format!("{base_url}{endpoint}")).await?
     };
-    parse_comments(&json)
+    parse_comments(&json, "comment")
+}
+
+/// Fetch PR review comments (inline code comments). Uses `gh api` for real GitHub, reqwest for custom base_url.
+pub async fn fetch_review_comments(
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    number: i32,
+) -> anyhow::Result<Vec<Comment>> {
+    let endpoint = format!("/repos/{owner}/{repo}/pulls/{number}/comments");
+    let json = if base_url == GITHUB_API {
+        gh_api(&endpoint)?
+    } else {
+        reqwest_get(&format!("{base_url}{endpoint}")).await?
+    };
+    parse_comments(&json, "review_comment")
+}
+
+/// Fetch PR reviews (approve/request changes with body). Uses `gh api` for real GitHub, reqwest for custom base_url.
+pub async fn fetch_reviews(
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    number: i32,
+) -> anyhow::Result<Vec<Comment>> {
+    let endpoint = format!("/repos/{owner}/{repo}/pulls/{number}/reviews");
+    let json = if base_url == GITHUB_API {
+        gh_api(&endpoint)?
+    } else {
+        reqwest_get(&format!("{base_url}{endpoint}")).await?
+    };
+    parse_comments(&json, "review")
 }
 
 /// Metadata for a PR or issue.
@@ -296,21 +330,44 @@ pub async fn fetch_content_by_url(base_url: &str, url: &str) -> anyhow::Result<F
         .strip_prefix("https://github.com/")
         .ok_or_else(|| anyhow::anyhow!("not a GitHub URL: {url}"))?;
 
-    // Check for comment fragment: owner/repo/issues/N#issuecomment-ID
+    // Check for comment fragment
     if let Some((path_part, fragment)) = path.split_once('#') {
+        let segments: Vec<&str> = path_part.split('/').collect();
+        if segments.len() < 4 {
+            anyhow::bail!("unsupported URL: {url}");
+        }
+        let (owner, repo) = (segments[0], segments[1]);
+
         if let Some(comment_id) = fragment.strip_prefix("issuecomment-") {
-            let segments: Vec<&str> = path_part.split('/').collect();
-            if segments.len() >= 4 {
-                let (owner, repo) = (segments[0], segments[1]);
-                let endpoint = format!("/repos/{owner}/{repo}/issues/comments/{comment_id}");
-                let json = fetch_api(base_url, &endpoint).await?;
-                let comment: ApiCommentBody = serde_json::from_str(&json)?;
-                return Ok(FetchedContent {
-                    author: comment.user.map(|u| u.login),
-                    body: comment.body.unwrap_or_default(),
-                    content_type: "comment".to_string(),
-                });
-            }
+            let endpoint = format!("/repos/{owner}/{repo}/issues/comments/{comment_id}");
+            let json = fetch_api(base_url, &endpoint).await?;
+            let comment: ApiCommentBody = serde_json::from_str(&json)?;
+            return Ok(FetchedContent {
+                author: comment.user.map(|u| u.login),
+                body: comment.body.unwrap_or_default(),
+                content_type: "comment".to_string(),
+            });
+        }
+        if let Some(comment_id) = fragment.strip_prefix("discussion_r") {
+            let endpoint = format!("/repos/{owner}/{repo}/pulls/comments/{comment_id}");
+            let json = fetch_api(base_url, &endpoint).await?;
+            let comment: ApiCommentBody = serde_json::from_str(&json)?;
+            return Ok(FetchedContent {
+                author: comment.user.map(|u| u.login),
+                body: comment.body.unwrap_or_default(),
+                content_type: "review comment".to_string(),
+            });
+        }
+        if let Some(review_id) = fragment.strip_prefix("pullrequestreview-") {
+            let number = segments[3];
+            let endpoint = format!("/repos/{owner}/{repo}/pulls/{number}/reviews/{review_id}");
+            let json = fetch_api(base_url, &endpoint).await?;
+            let comment: ApiCommentBody = serde_json::from_str(&json)?;
+            return Ok(FetchedContent {
+                author: comment.user.map(|u| u.login),
+                body: comment.body.unwrap_or_default(),
+                content_type: "review".to_string(),
+            });
         }
         anyhow::bail!("unsupported URL fragment: {url}");
     }

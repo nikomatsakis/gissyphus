@@ -471,3 +471,75 @@ async fn ls_shows_labels() {
     );
     assert!(out.contains("{enhancement}"), "expected PR label in: {out}");
 }
+
+#[tokio::test]
+async fn show_fetches_pr_review_comments() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Show the PR thread — should fetch review comments and reviews
+    let out = h
+        .get_thread_detail("github:octocat/Spoon-Knife#42", gh.base_url())
+        .await
+        .unwrap();
+
+    assert!(
+        out.contains("rename this variable"),
+        "expected review comment in: {out}"
+    );
+    assert!(
+        out.contains("LGTM with one nit"),
+        "expected review body in: {out}"
+    );
+    assert!(
+        out.contains("[review_comment]"),
+        "expected review_comment kind in: {out}"
+    );
+    assert!(out.contains("[review]"), "expected review kind in: {out}");
+    // Should include correct URLs
+    assert!(
+        out.contains("discussion_r"),
+        "expected review comment URL in: {out}"
+    );
+    assert!(
+        out.contains("pullrequestreview-"),
+        "expected review URL in: {out}"
+    );
+}
+
+#[tokio::test]
+async fn show_content_fetches_review_comment() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    let out = h
+        .show_content(
+            "https://github.com/octocat/Spoon-Knife/pull/42#discussion_r1001",
+            gh.base_url(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        out.contains("rename this variable"),
+        "expected review comment body in: {out}"
+    );
+}
+
+#[tokio::test]
+async fn show_content_fetches_review() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    let out = h
+        .show_content(
+            "https://github.com/octocat/Spoon-Knife/pull/42#pullrequestreview-2001",
+            gh.base_url(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        out.contains("LGTM with one nit"),
+        "expected review body in: {out}"
+    );
+}

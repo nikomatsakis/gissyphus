@@ -317,10 +317,21 @@ pub async fn get_thread_detail(
         .is_none_or(|seen| thread.updated_at > *seen);
 
     if stale {
-        let comments =
+        let mut all_comments =
             crate::github::fetch_issue_comments(github_base_url, owner, repo, number).await?;
 
-        for c in &comments {
+        // For PRs, also fetch review comments and reviews
+        if thread.subject_type == "PullRequest" {
+            let review_comments =
+                crate::github::fetch_review_comments(github_base_url, owner, repo, number).await?;
+            let reviews =
+                crate::github::fetch_reviews(github_base_url, owner, repo, number).await?;
+            all_comments.extend(review_comments);
+            // Only include reviews that have a non-empty body
+            all_comments.extend(reviews.into_iter().filter(|r| !r.body.is_empty()));
+        }
+
+        for c in &all_comments {
             // Check if event already exists (dedup by github_id)
             let existing = Event::filter(Event::fields().github_id().eq(Some(c.github_id.clone())))
                 .first()
@@ -331,7 +342,7 @@ pub async fn get_thread_detail(
             if existing.is_none() {
                 Event::create()
                     .thread_id(thread.id)
-                    .kind("comment")
+                    .kind(&c.kind)
                     .author(c.author.clone())
                     .body(c.body.clone())
                     .github_id(c.github_id.clone())
