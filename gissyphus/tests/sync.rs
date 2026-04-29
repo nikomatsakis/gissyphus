@@ -183,3 +183,113 @@ async fn show_fetches_subject_if_missing() {
         .unwrap();
     assert!(out.contains("(open)"), "expected status in show: {out}");
 }
+
+#[tokio::test]
+async fn mark_read_sets_waterline() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Fetch events first
+    h.get_thread_detail("github:octocat/Hello-World#123", gh.base_url())
+        .await
+        .unwrap();
+
+    // Before mark-read, ls should show unread events
+    let out = h.run(&["ls"]).await.unwrap();
+    assert!(out.contains("●"), "should show unread marker: {out}");
+
+    // Mark read
+    let out = h
+        .run(&["mark-read", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(out.contains("Marked read"), "expected confirmation: {out}");
+
+    // After mark-read, that thread should show no unread
+    let out = h
+        .run(&["ls", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(
+        !out.contains("●"),
+        "should not show unread after mark-read: {out}"
+    );
+}
+
+#[tokio::test]
+async fn follow_up_toggle() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Set follow-up
+    let out = h
+        .run(&["set-follow-up", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(out.contains("set"), "expected set: {out}");
+
+    let out = h
+        .run(&["ls", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(out.contains("⚑"), "should show follow-up marker: {out}");
+
+    // Clear follow-up
+    h.run(&["clear-follow-up", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+
+    let out = h
+        .run(&["ls", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(
+        !out.contains("⚑"),
+        "should not show follow-up after clear: {out}"
+    );
+}
+
+#[tokio::test]
+async fn set_summary_stores_text() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    h.run(&[
+        "set-summary",
+        "github:octocat/Hello-World#123",
+        "waiting on review",
+    ])
+    .await
+    .unwrap();
+
+    let out = h
+        .run(&["ls", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(
+        out.contains("waiting on review"),
+        "expected summary in ls: {out}"
+    );
+}
+
+#[tokio::test]
+async fn thread_with_no_state_shows_all_unread() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Fetch events to populate them
+    h.get_thread_detail("github:octocat/Hello-World#123", gh.base_url())
+        .await
+        .unwrap();
+
+    // Without any mark-read, all events should be unread
+    let out = h
+        .run(&["ls", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+    assert!(out.contains("●2"), "should show 2 unread events: {out}");
+}

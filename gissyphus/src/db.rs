@@ -118,8 +118,27 @@ pub struct GithubSubject {
     pub fetched_at: String,
 }
 
+#[derive(Debug, toasty::Model)]
+pub struct ThreadState {
+    #[key]
+    #[auto]
+    pub id: i32,
+
+    /// FK to GithubThread.id
+    pub thread_id: i32,
+
+    /// Agent's one-liner triage summary
+    pub summary: String,
+
+    /// Event ID waterline — events with id > read_up_to are "unread"
+    pub read_up_to: Option<i32>,
+
+    /// Whether the user needs to take action
+    pub has_follow_up: bool,
+}
+
 /// Current schema version. Bump this whenever models change.
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// Open (or create) the database at the given path.
 /// If the schema version doesn't match, nuke all tables and recreate.
@@ -148,7 +167,8 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
             Event,
             Note,
             ActivityLog,
-            GithubSubject
+            GithubSubject,
+            ThreadState
         ))
         .build(driver)
         .await

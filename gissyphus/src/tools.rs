@@ -1,6 +1,6 @@
 use toasty::Db;
 
-use crate::db::{ActivityLog, Event, GithubSubject, GithubThread, Note};
+use crate::db::{ActivityLog, Event, GithubSubject, GithubThread, Note, ThreadState};
 
 /// Save or update a note at the given scope.
 pub async fn save_note(
@@ -101,6 +101,9 @@ pub struct ActivityItem {
     pub note_summary: Option<String>,
     pub subject_status: Option<String>,
     pub labels: Vec<String>,
+    pub unread_events: usize,
+    pub has_follow_up: bool,
+    pub triage_summary: Option<String>,
 }
 
 /// Convert a GithubThread to its scope string: `github:owner/repo#number`
@@ -142,6 +145,10 @@ pub async fn query_activity(
         .exec(db)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let states = ThreadState::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let note_map: std::collections::HashMap<&str, &str> = notes
         .iter()
@@ -152,6 +159,9 @@ pub async fn query_activity(
         .iter()
         .map(|s| ((s.repo.as_str(), s.number), s))
         .collect();
+
+    let state_map: std::collections::HashMap<i32, &ThreadState> =
+        states.iter().map(|s| (s.thread_id, s)).collect();
 
     let mut items = Vec::new();
     for t in &threads {
@@ -179,6 +189,9 @@ pub async fn query_activity(
         let subject = t
             .subject_number
             .and_then(|n| subject_map.get(&(t.repo.as_str(), n)));
+        let state = state_map.get(&t.id);
+        let read_up_to = state.and_then(|s| s.read_up_to);
+        let unread_events = count_unread(&events, t.id, read_up_to);
         items.push(ActivityItem {
             repo: t.repo.clone(),
             subject_type: t.subject_type.clone(),
@@ -193,6 +206,11 @@ pub async fn query_activity(
             labels: subject
                 .and_then(|s| serde_json::from_str(&s.labels).ok())
                 .unwrap_or_default(),
+            unread_events,
+            has_follow_up: state.is_some_and(|s| s.has_follow_up),
+            triage_summary: state
+                .filter(|s| !s.summary.is_empty())
+                .map(|s| s.summary.clone()),
         });
     }
     Ok(items)
@@ -414,6 +432,125 @@ pub async fn get_activity_log(
             detail: e.detail.clone(),
         })
         .collect())
+}
+
+/// Mark a thread as read: set read_up_to to the latest event ID.
+pub async fn mark_read(db: &mut Db, scope: &str) -> anyhow::Result<String> {
+    let (owner, repo, number) = parse_thread_scope(scope)
+        .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
+    let full_repo = format!("{owner}/{repo}");
+
+    let thread = find_thread(db, &full_repo, number).await?;
+
+    // Find the max event ID for this thread
+    let events = Event::filter(Event::fields().thread_id().eq(thread.id))
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let max_id = events.iter().map(|e| e.id).max();
+
+    let state = get_or_create_thread_state(db, thread.id).await?;
+    let mut state = ThreadState::get_by_id(db, &state.id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    state
+        .update()
+        .read_up_to(max_id)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    Ok(format!("Marked read up to event {}", max_id.unwrap_or(0)))
+}
+
+/// Set or clear the follow-up flag.
+pub async fn set_follow_up(db: &mut Db, scope: &str, value: bool) -> anyhow::Result<String> {
+    let (owner, repo, number) = parse_thread_scope(scope)
+        .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
+    let full_repo = format!("{owner}/{repo}");
+
+    let thread = find_thread(db, &full_repo, number).await?;
+    let state = get_or_create_thread_state(db, thread.id).await?;
+    let mut state = ThreadState::get_by_id(db, &state.id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    state
+        .update()
+        .has_follow_up(value)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    Ok(if value {
+        "Follow-up set".to_string()
+    } else {
+        "Follow-up cleared".to_string()
+    })
+}
+
+/// Set the per-thread triage summary.
+pub async fn set_summary(db: &mut Db, scope: &str, text: &str) -> anyhow::Result<String> {
+    let (owner, repo, number) = parse_thread_scope(scope)
+        .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
+    let full_repo = format!("{owner}/{repo}");
+
+    let thread = find_thread(db, &full_repo, number).await?;
+    let state = get_or_create_thread_state(db, thread.id).await?;
+    let mut state = ThreadState::get_by_id(db, &state.id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    state
+        .update()
+        .summary(text)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    Ok(format!("Summary set: {text}"))
+}
+
+/// Find a thread by repo and number, or error.
+async fn find_thread(db: &mut Db, full_repo: &str, number: i32) -> anyhow::Result<GithubThread> {
+    GithubThread::filter(
+        GithubThread::fields()
+            .repo()
+            .eq(full_repo)
+            .and(GithubThread::fields().subject_number().eq(number)),
+    )
+    .first()
+    .exec(db)
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?
+    .ok_or_else(|| anyhow::anyhow!("thread not found: {full_repo}#{number}"))
+}
+
+/// Get or lazily create a ThreadState for a thread.
+async fn get_or_create_thread_state(db: &mut Db, thread_id: i32) -> anyhow::Result<ThreadState> {
+    let existing = ThreadState::filter(ThreadState::fields().thread_id().eq(thread_id))
+        .first()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if let Some(state) = existing {
+        return Ok(state);
+    }
+
+    ThreadState::create()
+        .thread_id(thread_id)
+        .summary("")
+        .has_follow_up(false)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Count unread events for a thread (events with id > read_up_to).
+pub fn count_unread(events: &[Event], thread_id: i32, read_up_to: Option<i32>) -> usize {
+    events
+        .iter()
+        .filter(|e| e.thread_id == thread_id && read_up_to.is_none_or(|waterline| e.id > waterline))
+        .count()
 }
 
 /// Clear cached events for a thread and reset our_last_seen.

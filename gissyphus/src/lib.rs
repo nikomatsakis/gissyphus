@@ -45,7 +45,12 @@ impl Gissyphus {
                         .subject_number
                         .map(|n| format!("#{n}"))
                         .unwrap_or_default();
-                    let unread = if t.unread { "●" } else { " " };
+                    let unread = if t.unread_events > 0 {
+                        format!("●{}", t.unread_events)
+                    } else {
+                        " ".to_string()
+                    };
+                    let follow_up = if t.has_follow_up { " ⚑" } else { "" };
                     let status = t
                         .subject_status
                         .as_deref()
@@ -56,8 +61,13 @@ impl Gissyphus {
                         .as_deref()
                         .map(|s| format!(" — {s}"))
                         .unwrap_or_default();
+                    let summary = t
+                        .triage_summary
+                        .as_deref()
+                        .map(|s| format!(" [{s}]"))
+                        .unwrap_or_default();
                     out.push_str(&format!(
-                        "{unread} {}/{num} {} [{}]{status}{note}\n",
+                        "{unread} {}/{num} {} [{}]{status}{follow_up}{summary}{note}\n",
                         t.repo, t.subject_title, t.reason
                     ));
                 }
@@ -158,6 +168,22 @@ impl Gissyphus {
             ToolCommand::ClearCache { scope } => {
                 tools::clear_cache(&mut self.db, scope).await?;
                 Ok(format!("Cleared cache for: {scope}\n"))
+            }
+            ToolCommand::MarkRead { scope } => {
+                let msg = tools::mark_read(&mut self.db, scope).await?;
+                Ok(format!("{msg}\n"))
+            }
+            ToolCommand::SetFollowUp { scope } => {
+                let msg = tools::set_follow_up(&mut self.db, scope, true).await?;
+                Ok(format!("{msg}\n"))
+            }
+            ToolCommand::ClearFollowUp { scope } => {
+                let msg = tools::set_follow_up(&mut self.db, scope, false).await?;
+                Ok(format!("{msg}\n"))
+            }
+            ToolCommand::SetSummary { scope, text } => {
+                let msg = tools::set_summary(&mut self.db, scope, text).await?;
+                Ok(format!("{msg}\n"))
             }
             ToolCommand::Sync => {
                 self.sync_once().await?;

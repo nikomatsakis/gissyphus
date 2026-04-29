@@ -94,6 +94,14 @@ pub enum ToolCommand {
     },
     /// Clear cached events for a thread (forces re-fetch)
     ClearCache { scope: String },
+    /// Mark a thread as read (set read_up_to to latest event ID)
+    MarkRead { scope: String },
+    /// Mark a thread for follow-up
+    SetFollowUp { scope: String },
+    /// Clear follow-up marker
+    ClearFollowUp { scope: String },
+    /// Set per-thread triage summary
+    SetSummary { scope: String, text: String },
     /// Sync GitHub notifications into the database
     Sync,
     /// Dump full database as JSON
