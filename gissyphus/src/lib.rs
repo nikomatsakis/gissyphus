@@ -331,14 +331,15 @@ impl Gissyphus {
     }
 
     /// Build an MCP server backed by this Gissyphus instance.
-    /// Generic over the counterpart role R (Conductor for ACP, mcp::Client for standalone).
+    /// Pass `None` for standalone MCP, `Some(tx)` for ACP streaming.
     pub fn build_mcp_server<R: agent_client_protocol::Role>(
         gissyphus: Arc<Mutex<Self>>,
+        content_tx: mcp::ContentSender,
     ) -> agent_client_protocol::mcp_server::McpServer<
         R,
         impl agent_client_protocol::RunWithConnectionTo<R>,
     > {
-        mcp::build_mcp_server(gissyphus)
+        mcp::build_mcp_server(gissyphus, content_tx)
     }
 }
 
@@ -464,7 +465,7 @@ pub async fn run(args: &[&str]) -> anyhow::Result<String> {
         Some(config::Command::Mcp) => {
             use agent_client_protocol::{ConnectTo, role::mcp};
 
-            let server = Gissyphus::build_mcp_server::<mcp::Client>(Arc::new(Mutex::new(g)));
+            let server = Gissyphus::build_mcp_server::<mcp::Client>(Arc::new(Mutex::new(g)), None);
             server
                 .connect_to(stdio_byte_streams())
                 .await

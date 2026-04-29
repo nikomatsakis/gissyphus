@@ -20,6 +20,22 @@ struct GissyphusOutput {
     output: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ShowContentParams {
+    /// GitHub URL (e.g. "https://github.com/owner/repo/issues/123#issuecomment-456")
+    url: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct ShowContentOutput {
+    /// Acknowledgment or content (if no streaming channel available)
+    message: String,
+}
+
+/// Optional channel for streaming content to the user in ACP mode.
+/// When None, show-content returns content directly in the tool result.
+pub type ContentSender = Option<tokio::sync::mpsc::Sender<String>>;
+
 fn tool_description() -> String {
     let mut buf = Vec::new();
     crate::config::ToolCommand::augment_subcommands(clap::Command::new("gissyphus"))
@@ -28,11 +44,15 @@ fn tool_description() -> String {
     String::from_utf8(buf).unwrap_or_else(|_| "gissyphus CLI tool".to_string())
 }
 
+/// Build an MCP server. Pass `None` for standalone, `Some(tx)` for ACP streaming.
 pub fn build_mcp_server<R: Role>(
     gissyphus: Arc<Mutex<Gissyphus>>,
+    content_tx: ContentSender,
 ) -> McpServer<R, impl RunWithConnectionTo<R>> {
+    let content_tx = Arc::new(Mutex::new(content_tx));
+
     McpServer::builder("gissyphus-tools")
-        .instructions("GitHub activity assistant — use the gissyphus tool to query notifications, manage notes, and track activity")
+        .instructions("GitHub activity assistant — use the gissyphus tool to query notifications, manage notes, and track activity. Use show-content to display verbatim GitHub content to the user.")
         .tool_fn_mut(
             "gissyphus",
             tool_description(),
@@ -65,6 +85,47 @@ pub fn build_mcp_server<R: Role>(
                         Ok(output) => Ok(GissyphusOutput { output }),
                         Err(e) => Ok(GissyphusOutput {
                             output: format!("Error: {e}"),
+                        }),
+                    }
+                }
+            },
+            agent_client_protocol::tool_fn_mut!(),
+        )
+        .tool_fn_mut(
+            "show-content",
+            "Fetch and display verbatim content from a GitHub URL to the user. \
+             Use this instead of summarizing — the user sees the raw text. \
+             Supports: issue/PR comments (URL#issuecomment-ID), issue/PR body (URL).",
+            {
+                let gissyphus = gissyphus.clone();
+                async move |params: ShowContentParams, _cx| {
+                    let g = gissyphus.lock().await;
+                    let base_url = &g.github_base_url;
+                    match crate::github::fetch_content_by_url(base_url, &params.url).await {
+                        Ok(content) => {
+                            let author = content.author.as_deref().unwrap_or("unknown");
+                            let text = format!(
+                                "--- {} by @{author} ---\n{}",
+                                content.content_type, content.body
+                            );
+
+                            // If we have a streaming channel, send through it
+                            let tx = content_tx.lock().await;
+                            if let Some(tx) = tx.as_ref() {
+                                let _ = tx.send(text).await;
+                                Ok(ShowContentOutput {
+                                    message: format!(
+                                        "Displayed {} by @{author}",
+                                        content.content_type
+                                    ),
+                                })
+                            } else {
+                                // No channel — return content directly
+                                Ok(ShowContentOutput { message: text })
+                            }
+                        }
+                        Err(e) => Ok(ShowContentOutput {
+                            message: format!("Error fetching content: {e}"),
                         }),
                     }
                 }

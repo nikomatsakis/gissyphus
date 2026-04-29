@@ -279,6 +279,7 @@ struct ApiCommentBody {
 }
 
 #[derive(Deserialize)]
+#[allow(dead_code)]
 struct ApiIssueBody {
     user: Option<ApiUser>,
     body: Option<String>,

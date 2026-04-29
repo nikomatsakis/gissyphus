@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use agent_client_protocol::schema::{
-    NewSessionRequest, PromptRequest, PromptResponse, SessionId, StopReason,
+    ContentBlock, ContentChunk, NewSessionRequest, PromptRequest, PromptResponse, SessionId,
+    SessionNotification, SessionUpdate, StopReason, TextContent,
 };
 use agent_client_protocol::{Agent, Client, Conductor, ConnectTo, Proxy};
 use tokio::sync::{Mutex, Notify};
@@ -132,12 +133,40 @@ impl ConnectTo<Conductor> for GissyphusProxy {
                     let gissyphus = gissyphus.clone();
                     let pending = pending.clone();
                     async move |req: NewSessionRequest, responder, cx| {
-                        let mcp = Gissyphus::build_mcp_server::<Conductor>(gissyphus.clone());
                         let gissyphus = gissyphus.clone();
                         let pending = pending.clone();
+
+                        // Create channel for show-content streaming
+                        let (content_tx, mut content_rx) = tokio::sync::mpsc::channel::<String>(16);
+
+                        let mcp = Gissyphus::build_mcp_server::<Conductor>(
+                            gissyphus.clone(),
+                            Some(content_tx),
+                        );
                         cx.build_session_from(req)
                             .with_mcp_server(mcp)?
                             .on_proxy_session_start(responder, async move |session_id| {
+                                // Spawn task to forward content from channel to client
+                                cx.spawn({
+                                    let cx = cx.clone();
+                                    let session_id = session_id.clone();
+                                    async move {
+                                        while let Some(text) = content_rx.recv().await {
+                                            cx.send_notification_to(
+                                                Client,
+                                                SessionNotification::new(
+                                                    session_id.clone(),
+                                                    SessionUpdate::AgentMessageChunk(
+                                                        ContentChunk::new(ContentBlock::Text(
+                                                            TextContent::new(text),
+                                                        )),
+                                                    ),
+                                                ),
+                                            )?;
+                                        }
+                                        Ok(())
+                                    }
+                                })?;
                                 info!(?session_id, "session started, syncing notifications");
                                 {
                                     let mut g = gissyphus.lock().await;
