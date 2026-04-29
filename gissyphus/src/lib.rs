@@ -26,17 +26,16 @@ pub async fn run(args: &[&str]) -> anyhow::Result<String> {
             acp::run_session(agent_config).await?;
             Ok(String::new())
         }
-        Some(cmd) => dispatch(cmd, &db_path).await,
+        Some(config::Command::Tool(tool_cmd)) => dispatch(tool_cmd, &db_path).await,
         None => Ok("gissyphus: no subcommand specified".to_string()),
     }
 }
 
-async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<String> {
+async fn dispatch(cmd: &config::ToolCommand, db_path: &Path) -> anyhow::Result<String> {
     let mut db = db::open(db_path).await?;
 
     match cmd {
-        config::Command::Acp { .. } => unreachable!("handled in run()"),
-        config::Command::Ls { scope } => {
+        config::ToolCommand::Ls { scope } => {
             let items = tools::query_activity(&mut db, scope.as_deref()).await?;
             if items.is_empty() {
                 return Ok("No threads.\n".to_string());
@@ -60,7 +59,7 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
             }
             Ok(out)
         }
-        config::Command::Show { scope } => {
+        config::ToolCommand::Show { scope } => {
             // For CLI usage, we don't have GitHub credentials readily available.
             // Pass None to skip fetching — just show cached data.
             // In real usage, the MCP tool would pass the base_url and token.
@@ -101,7 +100,7 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
             }
             Ok(out)
         }
-        config::Command::Note {
+        config::ToolCommand::Note {
             scope,
             summary,
             details,
@@ -110,7 +109,7 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
             let note = tools::save_note(&mut db, scope, summary, details).await?;
             Ok(format!("Saved note at {}: {}", note.scope, note.summary))
         }
-        config::Command::Notes { scope } => match scope {
+        config::ToolCommand::Notes { scope } => match scope {
             Some(s) => match tools::get_notes(&mut db, s).await? {
                 Some(note) => {
                     let mut out = format!("[{}] {}\n", note.scope, note.summary);
@@ -134,11 +133,11 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
                 Ok(out)
             }
         },
-        config::Command::DeleteNote { scope } => {
+        config::ToolCommand::DeleteNote { scope } => {
             tools::delete_notes(&mut db, scope).await?;
             Ok(format!("Deleted note at scope: {scope}\n"))
         }
-        config::Command::Log => {
+        config::ToolCommand::Log => {
             let entries = tools::get_activity_log(&mut db).await?;
             if entries.is_empty() {
                 return Ok("No activity.\n".to_string());
@@ -154,7 +153,7 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
             }
             Ok(out)
         }
-        config::Command::Dump => {
+        config::ToolCommand::Dump => {
             let notes = tools::list_notes(&mut db).await?;
             let notes_json: Vec<serde_json::Value> = notes
                 .iter()

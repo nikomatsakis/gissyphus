@@ -42,6 +42,15 @@ pub enum Command {
         #[arg(long)]
         agent_mode: bool,
     },
+    /// MCP-dispatchable tool commands (also available as CLI subcommands)
+    #[command(flatten)]
+    Tool(ToolCommand),
+}
+
+/// Commands that map 1:1 to MCP tools. Both the CLI subcommands and
+/// the MCP tool handlers go through these.
+#[derive(Subcommand)]
+pub enum ToolCommand {
     /// List active threads (query_activity)
     Ls { scope: Option<String> },
     /// Show thread detail
