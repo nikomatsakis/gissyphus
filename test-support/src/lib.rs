@@ -1,3 +1,5 @@
+pub mod fake_github;
+
 use tempfile::TempDir;
 
 pub struct TestHarness {

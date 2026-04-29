@@ -1,0 +1,80 @@
+use std::sync::{Arc, Mutex};
+
+use axum::{Router, extract::State, http::HeaderMap, response::IntoResponse, routing::get};
+use tokio::net::TcpListener;
+
+const NOTIFICATIONS_FIXTURE: &str = include_str!("../fixtures/notifications.json");
+
+#[derive(Clone)]
+struct AppState {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+pub struct FakeGitHub {
+    base_url: String,
+    state: AppState,
+    _handle: tokio::task::JoinHandle<()>,
+}
+
+impl FakeGitHub {
+    pub async fn start() -> Self {
+        let state = AppState {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let app = Router::new()
+            .route("/notifications", get(handle_notifications))
+            .with_state(state.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        FakeGitHub {
+            base_url: format!("http://{addr}"),
+            state,
+            _handle: handle,
+        }
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub fn was_called(&self, method_and_path: &str) -> bool {
+        self.state
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == method_and_path)
+    }
+}
+
+async fn handle_notifications(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /notifications".to_string());
+
+    // If client sends If-Modified-Since matching our fixture, return 304
+    if headers.contains_key("if-modified-since") {
+        return (
+            axum::http::StatusCode::NOT_MODIFIED,
+            [("X-Poll-Interval", "60")],
+            String::new(),
+        );
+    }
+
+    (
+        axum::http::StatusCode::OK,
+        [("X-Poll-Interval", "60")],
+        NOTIFICATIONS_FIXTURE.to_string(),
+    )
+}

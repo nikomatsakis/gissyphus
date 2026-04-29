@@ -1134,6 +1134,7 @@ dependencies = [
  "chrono",
  "clap",
  "dirs",
+ "reqwest",
  "schemars 1.2.1",
  "serde",
  "serde_json",
@@ -2922,9 +2923,11 @@ name = "test-support"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "gissyphus",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

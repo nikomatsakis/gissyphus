@@ -30,6 +30,7 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 chrono = "0.4.44"
+reqwest = { version = "0.13.3", features = ["json"] }
 
 [dev-dependencies]
 test-support = { path = "../test-support" }

@@ -4,6 +4,36 @@ use toasty::Db;
 use toasty_driver_sqlite::Sqlite;
 
 #[derive(Debug, toasty::Model)]
+pub struct GithubThread {
+    #[key]
+    #[auto]
+    pub id: i32,
+
+    #[unique]
+    pub github_id: String,
+
+    pub repo: String,
+
+    pub subject_type: String,
+
+    pub subject_number: Option<i32>,
+
+    pub subject_title: String,
+
+    pub subject_url: String,
+
+    pub reason: String,
+
+    pub unread: bool,
+
+    pub updated_at: String,
+
+    pub our_last_seen: Option<String>,
+
+    pub created_at: String,
+}
+
+#[derive(Debug, toasty::Model)]
 pub struct Note {
     #[key]
     #[auto]
@@ -44,7 +74,7 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
     let is_new = !path.exists();
     let driver = Sqlite::open(path);
     let db = Db::builder()
-        .models(toasty::models!(Note, ActivityLog))
+        .models(toasty::models!(GithubThread, Note, ActivityLog))
         .build(driver)
         .await
         .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;

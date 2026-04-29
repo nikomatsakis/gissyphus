@@ -1,5 +1,6 @@
 pub mod config;
 pub mod db;
+pub mod github;
 pub mod tools;
 
 use std::path::Path;

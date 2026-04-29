@@ -1,0 +1,44 @@
+[
+  {
+    "id": "1",
+    "repository": {
+      "id": 1296269,
+      "full_name": "octocat/Hello-World",
+      "name": "Hello-World",
+      "owner": { "login": "octocat" },
+      "private": false
+    },
+    "subject": {
+      "title": "Greetings",
+      "url": "https://api.github.com/repos/octocat/Hello-World/issues/123",
+      "latest_comment_url": "https://api.github.com/repos/octocat/Hello-World/issues/comments/456",
+      "type": "Issue"
+    },
+    "reason": "subscribed",
+    "unread": true,
+    "updated_at": "2024-11-07T22:01:45Z",
+    "last_read_at": "2024-11-07T22:01:45Z",
+    "url": "https://api.github.com/notifications/threads/1"
+  },
+  {
+    "id": "2",
+    "repository": {
+      "id": 9876543,
+      "full_name": "octocat/Spoon-Knife",
+      "name": "Spoon-Knife",
+      "owner": { "login": "octocat" },
+      "private": false
+    },
+    "subject": {
+      "title": "Add feature X",
+      "url": "https://api.github.com/repos/octocat/Spoon-Knife/pulls/42",
+      "latest_comment_url": "https://api.github.com/repos/octocat/Spoon-Knife/pulls/comments/789",
+      "type": "PullRequest"
+    },
+    "reason": "review_requested",
+    "unread": true,
+    "updated_at": "2024-11-08T10:30:00Z",
+    "last_read_at": null,
+    "url": "https://api.github.com/notifications/threads/2"
+  }
+]
