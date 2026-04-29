@@ -13,7 +13,7 @@ use agent_client_protocol_conductor::{ConductorImpl, McpBridgeMode, ProxiesAndAg
 use agent_client_protocol_tokio::AcpAgent;
 use tracing::{debug, info};
 
-use gissyphus::config::AgentConfig;
+use crate::config::AgentConfig;
 
 /// Messages from the ACP session.
 #[derive(Debug)]

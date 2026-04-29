@@ -1,3 +1,4 @@
+pub mod acp;
 pub mod config;
 pub mod db;
 pub mod github;
@@ -17,6 +18,14 @@ pub async fn run(args: &[&str]) -> anyhow::Result<String> {
     let db_path = cli.db_path();
 
     match &cli.command {
+        Some(config::Command::Acp { agent_mode, .. }) => {
+            if *agent_mode {
+                anyhow::bail!("acp --agent-mode is not yet implemented");
+            }
+            let agent_config = config::FileConfig::load(&cli)?;
+            acp::run_session(agent_config).await?;
+            Ok(String::new())
+        }
         Some(cmd) => dispatch(cmd, &db_path).await,
         None => Ok("gissyphus: no subcommand specified".to_string()),
     }
@@ -26,10 +35,7 @@ async fn dispatch(cmd: &config::Command, db_path: &Path) -> anyhow::Result<Strin
     let mut db = db::open(db_path).await?;
 
     match cmd {
-        config::Command::Acp { .. } => {
-            // Handled by main.rs directly — needs the binary-only acp module
-            anyhow::bail!("acp command must be handled by the binary entrypoint")
-        }
+        config::Command::Acp { .. } => unreachable!("handled in run()"),
         config::Command::Ls { scope } => {
             let items = tools::query_activity(&mut db, scope.as_deref()).await?;
             if items.is_empty() {

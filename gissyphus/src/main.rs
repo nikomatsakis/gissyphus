@@ -1,7 +1,3 @@
-mod acp;
-
-use clap::Parser;
-use gissyphus::config::{Cli, Command, FileConfig};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 
@@ -29,19 +25,7 @@ fn setup_logging() -> WorkerGuard {
 
 fn main() -> anyhow::Result<()> {
     let _log_guard = setup_logging();
-    let cli = Cli::parse();
 
-    // Handle `acp` subcommand here since it needs the binary-only acp module
-    if let Some(Command::Acp { agent_mode, .. }) = &cli.command {
-        if *agent_mode {
-            anyhow::bail!("acp --agent-mode is not yet implemented");
-        }
-        let agent_config = FileConfig::load(&cli)?;
-        let rt = tokio::runtime::Runtime::new()?;
-        return rt.block_on(acp::run_session(agent_config));
-    }
-
-    // Everything else goes through the lib
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
 
