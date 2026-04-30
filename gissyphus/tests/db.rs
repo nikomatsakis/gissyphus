@@ -63,7 +63,7 @@ async fn schema_version_current_is_noop() {
 }
 
 #[tokio::test]
-async fn schema_version_mismatch_migrates_data() {
+async fn schema_version_mismatch_recreates_db() {
     let h = TestHarness::new();
     let db_path = h.db_path();
 
@@ -72,21 +72,21 @@ async fn schema_version_mismatch_migrates_data() {
         let mut g = h.open_gissyphus("http://localhost:0").await.unwrap();
         g.dispatch(&gissyphus::config::ToolCommand::Note {
             scope: "global".to_string(),
-            summary: "survive migration".to_string(),
+            summary: "doomed".to_string(),
             details: None,
         })
         .await
         .unwrap();
     }
 
-    // Tamper with the version to simulate old schema
+    // Tamper with the version to simulate pre-v7 schema
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.execute("UPDATE schema_version SET version = 1", [])
             .unwrap();
     }
 
-    // Open again — should migrate, preserving notes
+    // Open again — pre-v7 gets nuked
     {
         let mut g = h.open_gissyphus("http://localhost:0").await.unwrap();
         let out = g
@@ -96,15 +96,8 @@ async fn schema_version_mismatch_migrates_data() {
             })
             .await
             .unwrap();
-        assert!(
-            out.contains("survive migration"),
-            "data should survive migration: {out}"
-        );
+        assert!(out.contains("No note"), "pre-v7 data should be gone: {out}");
     }
-
-    // Verify backup file was created
-    let backup = std::path::PathBuf::from(&db_path).with_extension("v1.db");
-    assert!(backup.exists(), "backup file should exist");
 }
 
 #[tokio::test]
