@@ -1,65 +1,64 @@
 # Daily Workflow
 
-## A Typical Session
+## The triage loop
 
-### Morning Check-in
+1. **Sync** — `gissyphus sync` polls GitHub notifications and runs saved searches. In ACP mode this happens automatically on session start.
 
-You start `gissyphus` and see your personalized dashboard. The AI has learned your patterns:
+2. **Scan** — `gissyphus ls` shows everything organized into sections:
+   - **Notifications** — threads from your GitHub inbox
+   - **One section per saved search** — e.g. "assigned", "review_requested"
 
+   Use filter flags to focus: `ls --unread`, `ls --follow-up`, `ls --status open`, `ls --section assigned`.
+
+3. **Drill in** — `gissyphus show <scope>` shows thread detail with all comments. Each comment includes a GitHub URL.
+
+4. **Read content** — the agent uses `present-content` to stream verbatim comment text directly to you. It doesn't summarize unless you ask.
+
+5. **Update state** — after reviewing:
+   - `mark-read <scope>` — mark all current events as read
+   - `set-follow-up <scope>` — flag for action needed
+   - `set-summary <scope> "waiting on review"` — one-liner triage status
+
+## The queue
+
+The queue is the agent's curated attention list — things you should care about right now.
+
+Items enter automatically from:
+- **Unread notifications** (reason: `notification`)
+- **Saved searches** (reason: search name, e.g. `assigned`)
+
+The agent can also add items manually:
+- `queue-add <scope> <reason>` — persists until explicitly removed
+
+**Auto-managed items** are removed when their source stops returning them (e.g. you get unassigned, a PR is merged).
+
+**Dismissed items** stay hidden even if the search still matches. Use `queue-dismiss <scope>` to hide something irrelevant. If the underlying state changes (unassigned then re-assigned), the dismissed entry is cleaned up and a fresh one appears.
+
+**Hard remove** with `queue-remove <scope>` deletes entirely.
+
+## Saved searches
+
+Default searches (seeded on first run):
+- `assigned` — `assignee:@me is:open`
+- `review_requested` — `review-requested:@me is:open`
+
+Add more based on what you care about:
 ```
-┌─────────────────────────────────────────────────────────────┐
-│ Good morning, @nikomatsakis! Here's what needs attention:    │
-│                                                             │
-│ 🔥 High Priority (3)                                        │
-│ → rust-lang/rust: Borrow checker PR needs your review      │
-│ → tokio-rs/tokio: Breaking change discussion you started   │
-│ → async-rs/async-std: Security issue (you're tagged)       │
-│                                                             │
-│ 📋 Medium Priority (8)                                      │
-│ → New RFCs in areas you typically review                   │
-│ → Performance discussions in compiler repos                 │
-│ → Type system questions from contributors                   │
-│                                                             │
-│ 💬 Conversations (2)                                        │
-│ → Continue: "Should we deprecate this API?" discussion     │
-│ → Resume: Code review on async trait bounds                 │
-│                                                             │
-├─────────────────────────────────────────────────────────────┤
-│ Chat: "Show me the security issue first" or ask anything    │
-└─────────────────────────────────────────────────────────────┘
+queue-search-add fcp_pending "org:rust-lang label:final-comment-period is:open"
+queue-search-add my_prs "author:@me is:open is:pr"
 ```
 
-### How Gissyphus Learns
+Each saved search becomes a section in `ls` output and populates the queue during sync.
 
-As you use the system, it observes your behavior:
+## Notes
 
-- **What you prioritize**: You always check security issues first
-- **How you organize**: You prefer seeing compiler changes grouped by area
-- **Your response patterns**: You typically ask clarifying questions before reviewing code
-- **Time preferences**: You do deep reviews in the morning, quick triage in the afternoon
+Notes are persistent rules at any scope level:
+```
+note global "release-plz PRs are low priority"
+note github:rust-lang "this org uses squash merges"
+note github:rust-lang/rust#123 "waiting on benchmark results"
+```
 
-### Adaptive Display
+The agent checks notes before triaging. Use `notes --with-parents <scope>` to see all notes from a thread up to global in one call.
 
-The AI adjusts based on your feedback:
-
-**You**: "Actually, show me all the async-related stuff together"
-**Gissyphus**: *Groups tokio, async-std, and async trait discussions*
-**You**: "Perfect, remember this for next time"
-**Gissyphus**: "I'll group async ecosystem notifications together in future sessions"
-
-### Cross-Repository Learning
-
-The system recognizes patterns across different projects:
-
-- You care about **performance** in rust-lang/rust, tokio-rs/tokio, and serde-rs/serde
-- You're interested in **API design** discussions across the ecosystem  
-- You want to see **breaking changes** highlighted regardless of repository
-- You follow certain **contributors** whose work you always want to see
-
-### Session Continuity
-
-When you return later:
-
-**Gissyphus**: "Welcome back! You were reviewing the borrow checker PR. The author responded to your comments and pushed new commits. Want to continue where you left off?"
-
-The AI remembers not just what you were doing, but *how* you were approaching it and what you cared about most.
+**Notes vs summaries:** Notes are durable context (rules, preferences). Summaries (`set-summary`) are per-thread triage state that changes often ("waiting on review", "merged, no action needed").

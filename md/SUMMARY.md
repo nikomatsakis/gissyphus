@@ -1,9 +1,17 @@
 # Summary
 
+- [Introduction](./README.md)
 - [Getting Started](./getting-started.md)
 - [Daily Workflow](./daily-workflow.md)
-- [Navigation & Interface](./navigation.md)
-- [Customizing Your Display](./customization.md)
-- [Conversational Interface](./chat.md)
-- [Advanced Patterns](./advanced.md)
-- [Architecture](./arch/README.md)
+- [Commands Reference](./commands.md)
+
+---
+
+# Appendix
+
+- [Implementation Guide](./impl/README.md)
+    - [Architecture](./impl/architecture.md)
+    - [Data Model](./impl/data-model.md)
+    - [Queue & Sync](./impl/queue-and-sync.md)
+    - [Schema Versioning](./impl/schema-versioning.md)
+    - [Testing](./impl/testing.md)

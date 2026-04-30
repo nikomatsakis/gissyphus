@@ -1,49 +1,62 @@
 # Getting Started
 
-## First Launch
+## Prerequisites
 
-When you first run `gissyphus`, the system will:
+- Rust toolchain (1.95+)
+- `gh` CLI, authenticated (`gh auth login`)
+- An ACP-compatible agent (e.g. claude-code via `acpr`)
 
-1. **Check GitHub CLI**: Verify that `gh` is installed and you're logged in
-   - If not logged in, you'll be prompted to run `gh auth login`
-   - Your GitHub username is automatically detected from your `gh` session
+## Build
 
-2. **Profile Discovery**: For new users, Gissyphus learns about you by:
-   - Searching your GitHub repositories and contributions
-   - Analyzing the types of projects you work on
-   - Examining your comment patterns and code contributions
-   - Building an initial interest profile
-
-3. **Welcome Screen**: You'll see a friendly TUI with the Gissyphus logo and options:
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  ⚡ Gissyphus - GitHub Notification Assistant                │
-│                                                             │
-│  What do you want to do, @nikomatsakis?                     │
-│                                                             │
-│  → Catch up on the latest notifications                     │
-│    Resume: rust-lang/rust PR #12345 (borrow checker)       │
-│    Resume: tokio-rs/tokio Issue #5678 (performance)        │
-│    Something else?                                          │
-│                                                             │
-├─────────────────────────────────────────────────────────────┤
-│ Chat: Press TAB to start a conversation...                  │
-│                                                             │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
+```sh
+cargo build --workspace
 ```
 
-## Navigation Basics
+## Configuration
 
-- **Arrow Keys**: Navigate menu options
-- **Enter**: Select an option
-- **TAB**: Jump to the chat box at any time
-- **Escape**: Go back up the navigation stack
+Config file at `~/.config/gissyphus/config.toml`:
 
-## Your First Session
+```toml
+# Use an agent from the ACP registry
+agent = "claude-code"
 
-Choose "Catch up on the latest notifications" to see your personalized dashboard, or type in the chat box to ask questions like:
-- "What's new in the Rust compiler?"
-- "Show me security-related notifications"
-- "What needs my review?"
+# Or specify a command to spawn
+# command = "kiro-cli acp"
+```
+
+CLI flags `--agent` and `--cmd` override the config file.
+
+## First run
+
+```sh
+# Sync notifications and queue from GitHub
+gissyphus sync
+
+# See what's there
+gissyphus ls
+```
+
+The database lives at `~/.local/share/gissyphus/gissyphus.db`.
+
+## ACP mode
+
+```sh
+# Self-contained: spawns agent, acts as ACP endpoint
+gissyphus acp agent
+
+# With trace viewer for debugging
+gissyphus acp agent --serve
+
+# As a proxy (external conductor manages the agent)
+gissyphus acp proxy
+```
+
+When a session starts, gissyphus automatically syncs notifications and sends an initial prompt to the agent asking it to review unread activity.
+
+## Standalone MCP
+
+```sh
+gissyphus mcp
+```
+
+Exposes the `gissyphus` and `present-content` tools over stdio.
