@@ -395,6 +395,77 @@ pub async fn fetch_content_by_url(base_url: &str, url: &str) -> anyhow::Result<F
     anyhow::bail!("unsupported GitHub URL: {url}")
 }
 
+/// A search result item from the GitHub search API.
+#[derive(Debug, Clone)]
+pub struct SearchItem {
+    pub repo: String,
+    pub number: i32,
+    pub title: String,
+    pub kind: String,
+    pub status: String,
+    pub author: Option<String>,
+    pub labels: Vec<String>,
+    pub updated_at: String,
+}
+
+#[derive(Deserialize)]
+struct ApiSearchResponse {
+    items: Vec<ApiSearchItem>,
+}
+
+#[derive(Deserialize)]
+struct ApiSearchItem {
+    number: i32,
+    title: String,
+    state: String,
+    user: Option<ApiUser>,
+    labels: Option<Vec<ApiLabel>>,
+    updated_at: String,
+    repository_url: String,
+    pull_request: Option<serde_json::Value>,
+}
+
+/// Search GitHub issues/PRs with a query string. Returns all results (across all orgs).
+pub async fn search_issues(base_url: &str, query: &str) -> anyhow::Result<Vec<SearchItem>> {
+    let encoded = urlencoding::encode(query);
+    let endpoint = format!("/search/issues?q={encoded}&sort=updated&per_page=100");
+    let json = fetch_api(base_url, &endpoint).await?;
+    let resp: ApiSearchResponse = serde_json::from_str(&json)?;
+    Ok(resp
+        .items
+        .into_iter()
+        .map(|item| {
+            // repository_url is like "https://api.github.com/repos/owner/repo"
+            let repo = item
+                .repository_url
+                .rsplit("/repos/")
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let kind = if item.pull_request.is_some() {
+                "PullRequest"
+            } else {
+                "Issue"
+            };
+            SearchItem {
+                repo,
+                number: item.number,
+                title: item.title,
+                kind: kind.to_string(),
+                status: item.state,
+                author: item.user.map(|u| u.login),
+                labels: item
+                    .labels
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|l| l.name)
+                    .collect(),
+                updated_at: item.updated_at,
+            }
+        })
+        .collect())
+}
+
 async fn fetch_api(base_url: &str, endpoint: &str) -> anyhow::Result<String> {
     if base_url == GITHUB_API {
         gh_api(endpoint)

@@ -26,6 +26,11 @@ Use it to query GitHub notifications, manage notes, and track triage state.
    - `ls --label bug` — threads with a specific label
    Flags combine with AND. Scope prefix filters by org/repo/thread.
 
+   Use `gissyphus queue` to see things blocked on the user (assignments
+   and review requests across all orgs). Filter with `--reason assigned`
+   or `--reason review_requested`. Queue items may not have notification
+   threads — use `show` to drill in and it will fetch on demand.
+
 2. Drill into a thread with `gissyphus show <scope>`.
    The output includes comment URLs you can pass to show-content.
 

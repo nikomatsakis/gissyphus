@@ -27,6 +27,7 @@ impl FakeGitHub {
 
         let app = Router::new()
             .route("/notifications", get(handle_notifications))
+            .route("/search/issues", get(handle_search))
             .route(
                 "/repos/{owner}/{repo}/issues/{number}/comments",
                 get(handle_issue_comments),
@@ -208,4 +209,30 @@ async fn handle_single_review(State(state): State<AppState>) -> impl IntoRespons
         axum::http::StatusCode::OK,
         r#"{"id": 2001, "user": {"login": "reviewer"}, "body": "LGTM with one nit", "created_at": "2024-11-08T11:00:00Z"}"#.to_string(),
     )
+}
+
+async fn handle_search(State(state): State<AppState>) -> impl IntoResponse {
+    state
+        .calls
+        .lock()
+        .unwrap()
+        .push("GET /search/issues".to_string());
+
+    let body = r#"{
+        "total_count": 1,
+        "items": [
+            {
+                "number": 99,
+                "title": "Assigned task",
+                "state": "open",
+                "user": {"login": "boss"},
+                "labels": [{"name": "priority"}],
+                "updated_at": "2024-11-09T10:00:00Z",
+                "repository_url": "https://api.github.com/repos/octocat/Hello-World",
+                "pull_request": null
+            }
+        ]
+    }"#;
+
+    (axum::http::StatusCode::OK, body.to_string())
 }

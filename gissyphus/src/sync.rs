@@ -1,9 +1,9 @@
 use toasty::Db;
 
-use crate::db::{GithubSubject, GithubThread};
+use crate::db::{GithubSubject, GithubThread, MyQueue};
 use crate::github::{self, NotificationThread};
 
-/// Run one sync cycle: poll notifications and upsert into the database.
+/// Run one sync cycle: poll notifications and sync the queue.
 pub async fn sync_once(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
     let threads = github::poll_notifications(base_url).await?;
     for t in threads {
@@ -13,6 +13,7 @@ pub async fn sync_once(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
             refresh_subject(db, base_url, &t).await?;
         }
     }
+    sync_queue(db, base_url).await?;
     Ok(())
 }
 
@@ -142,5 +143,44 @@ async fn upsert_thread(db: &mut Db, t: &NotificationThread) -> anyhow::Result<()
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
     }
+    Ok(())
+}
+
+/// Sync the "blocked on me" queue from GitHub search API.
+/// Replaces all existing queue items with fresh results.
+async fn sync_queue(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
+    // Delete all existing queue items
+    MyQueue::all()
+        .delete()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    // Fetch assignments and review requests
+    let searches = [
+        ("assignee:@me is:open", "assigned"),
+        ("review-requested:@me is:open", "review_requested"),
+    ];
+
+    for (query, reason) in searches {
+        let items = github::search_issues(base_url, query).await?;
+        for item in items {
+            let labels_json = serde_json::to_string(&item.labels)?;
+            MyQueue::create()
+                .repo(&item.repo)
+                .number(item.number)
+                .title(&item.title)
+                .kind(&item.kind)
+                .reason(reason)
+                .status(&item.status)
+                .author(item.author.clone())
+                .labels(&labels_json)
+                .updated_at(&item.updated_at)
+                .exec(db)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+    }
+
     Ok(())
 }

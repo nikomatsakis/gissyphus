@@ -1,6 +1,6 @@
 use toasty::Db;
 
-use crate::db::{ActivityLog, Event, GithubSubject, GithubThread, Note, ThreadState};
+use crate::db::{ActivityLog, Event, GithubSubject, GithubThread, MyQueue, Note, ThreadState};
 
 /// Save or update a note at the given scope.
 pub async fn save_note(
@@ -649,4 +649,37 @@ pub async fn list_activity_log(db: &mut Db) -> anyhow::Result<Vec<ActivityLog>> 
         .exec(db)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// A queue item for display.
+#[derive(Debug)]
+pub struct QueueItem {
+    pub repo: String,
+    pub number: i32,
+    pub title: String,
+    pub kind: String,
+    pub reason: String,
+    pub status: String,
+    pub labels: Vec<String>,
+}
+
+/// List items in the "blocked on me" queue.
+pub async fn list_queue(db: &mut Db, reason: Option<&str>) -> anyhow::Result<Vec<QueueItem>> {
+    let items = MyQueue::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(items
+        .iter()
+        .filter(|q| reason.is_none_or(|r| q.reason == r))
+        .map(|q| QueueItem {
+            repo: q.repo.clone(),
+            number: q.number,
+            title: q.title.clone(),
+            kind: q.kind.clone(),
+            reason: q.reason.clone(),
+            status: q.status.clone(),
+            labels: serde_json::from_str(&q.labels).unwrap_or_default(),
+        })
+        .collect())
 }

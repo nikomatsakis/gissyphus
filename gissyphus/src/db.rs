@@ -137,8 +137,42 @@ pub struct ThreadState {
     pub has_follow_up: bool,
 }
 
+/// Items blocked on the user — assignments and review requests.
+/// Synced from GitHub search API; contents are replaced on each sync.
+#[derive(Debug, toasty::Model)]
+pub struct MyQueue {
+    #[key]
+    #[auto]
+    pub id: i32,
+
+    /// "owner/repo"
+    pub repo: String,
+
+    /// Issue/PR number
+    pub number: i32,
+
+    /// Issue/PR title
+    pub title: String,
+
+    /// "Issue" or "PullRequest"
+    pub kind: String,
+
+    /// Why it's in the queue: "assigned", "review_requested"
+    pub reason: String,
+
+    /// "open", "closed", "merged"
+    pub status: String,
+
+    pub author: Option<String>,
+
+    /// JSON array of label names
+    pub labels: String,
+
+    pub updated_at: String,
+}
+
 /// Current schema version. Bump this whenever models change.
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 /// Open (or create) the database at the given path.
 /// If the schema version doesn't match, nuke all tables and recreate.
@@ -168,7 +202,8 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
             Note,
             ActivityLog,
             GithubSubject,
-            ThreadState
+            ThreadState,
+            MyQueue
         ))
         .build(driver)
         .await

@@ -126,6 +126,12 @@ pub enum ToolCommand {
     ShowContent { url: String },
     /// Sync GitHub notifications into the database
     Sync,
+    /// Show items blocked on me (assignments + review requests)
+    Queue {
+        /// Filter by reason: "assigned" or "review_requested"
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Dump full database as JSON
     Dump,
 }

@@ -543,3 +543,62 @@ async fn show_content_fetches_review() {
         "expected review body in: {out}"
     );
 }
+
+#[tokio::test]
+async fn sync_populates_queue() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h.run(&["queue"]).await.unwrap();
+    assert!(
+        out.contains("Assigned task"),
+        "expected queue item in: {out}"
+    );
+    assert!(
+        out.contains("[assigned]"),
+        "expected assigned reason in: {out}"
+    );
+}
+
+#[tokio::test]
+async fn queue_filters_by_reason() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Filter to review_requested — our fake returns same items for both searches,
+    // so both reasons exist
+    let out = h
+        .run(&["queue", "--reason", "review_requested"])
+        .await
+        .unwrap();
+    assert!(
+        out.contains("[review_requested]"),
+        "expected review_requested in: {out}"
+    );
+
+    // Filter to a reason that doesn't exist
+    let out = h.run(&["queue", "--reason", "nonexistent"]).await.unwrap();
+    assert!(
+        out.contains("Queue is empty"),
+        "expected empty queue: {out}"
+    );
+}
+
+#[tokio::test]
+async fn queue_replaced_on_resync() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    h.sync_once(gh.base_url()).await.unwrap();
+    let out1 = h.run(&["queue"]).await.unwrap();
+    let count1 = out1.lines().filter(|l| !l.is_empty()).count();
+
+    // Sync again — should replace, not duplicate
+    h.sync_once(gh.base_url()).await.unwrap();
+    let out2 = h.run(&["queue"]).await.unwrap();
+    let count2 = out2.lines().filter(|l| !l.is_empty()).count();
+
+    assert_eq!(count1, count2, "queue should not duplicate on resync");
+}

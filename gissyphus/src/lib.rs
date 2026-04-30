@@ -282,6 +282,26 @@ impl Gissyphus {
                 self.sync_once().await?;
                 Ok("Synced.\n".to_string())
             }
+            ToolCommand::Queue { reason } => {
+                let items = tools::list_queue(&mut self.db, reason.as_deref()).await?;
+                if items.is_empty() {
+                    return Ok("Queue is empty.\n".to_string());
+                }
+                let mut out = String::new();
+                for q in &items {
+                    let num = format!("#{}", q.number);
+                    let labels = if q.labels.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {{{}}}", q.labels.join(", "))
+                    };
+                    out.push_str(&format!(
+                        "  {}/{num} {} ({}) [{}]{labels}\n",
+                        q.repo, q.title, q.status, q.reason
+                    ));
+                }
+                Ok(out)
+            }
             ToolCommand::Dump => {
                 let notes = tools::list_notes(&mut self.db).await?;
                 let threads = tools::list_threads(&mut self.db).await?;
