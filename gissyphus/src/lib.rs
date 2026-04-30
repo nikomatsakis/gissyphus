@@ -41,6 +41,9 @@ impl Gissyphus {
                 status,
                 label,
                 reason,
+                notifications,
+                assigned,
+                review_requested,
             } => {
                 let items =
                     tools::query_activity(&mut self.db, scope.as_deref(), since.as_deref()).await?;
@@ -73,50 +76,65 @@ impl Gissyphus {
                         true
                     })
                     .collect();
+
                 if items.is_empty() {
                     return Ok("No threads.\n".to_string());
                 }
+
+                // Determine which sections to show (no flags = all)
+                let show_all = !notifications && !assigned && !review_requested;
+                let show_notif = show_all || *notifications;
+                let show_assigned = show_all || *assigned;
+                let show_review = show_all || *review_requested;
+
                 let mut out = String::new();
-                for t in &items {
-                    let num = t
-                        .subject_number
-                        .map(|n| format!("#{n}"))
-                        .unwrap_or_default();
-                    let unread = if t.unread_events > 0 {
-                        format!("●{}", t.unread_events)
-                    } else {
-                        " ".to_string()
-                    };
-                    let follow_up = if t.has_follow_up { " ⚑" } else { "" };
-                    let status = t
-                        .subject_status
-                        .as_deref()
-                        .map(|s| format!(" ({s})"))
-                        .unwrap_or_default();
-                    let note = t
-                        .note_summary
-                        .as_deref()
-                        .map(|s| format!(" — {s}"))
-                        .unwrap_or_default();
-                    let summary = t
-                        .triage_summary
-                        .as_deref()
-                        .map(|s| format!(" [{s}]"))
-                        .unwrap_or_default();
-                    let labels = if t.labels.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {{{}}}", t.labels.join(", "))
-                    };
-                    let queue = if t.queue_reasons.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ← {}", t.queue_reasons.join(", "))
-                    };
-                    out.push_str(&format!(
-                        "{unread} {}/{num} {} [{}]{status}{follow_up}{labels}{queue}{summary}{note}\n",
-                        t.repo, t.subject_title, t.reason
-                    ));
+                let mut any_output = false;
+
+                if show_notif {
+                    let notif_items: Vec<_> =
+                        items.iter().filter(|t| t.from_notification).collect();
+                    if !notif_items.is_empty() {
+                        out.push_str("# Notifications\n\n");
+                        for t in &notif_items {
+                            out.push_str(&format_item(t));
+                        }
+                        out.push('\n');
+                        any_output = true;
+                    }
+                }
+
+                if show_assigned {
+                    let assigned_items: Vec<_> = items
+                        .iter()
+                        .filter(|t| t.queue_reasons.iter().any(|r| r == "assigned"))
+                        .collect();
+                    if !assigned_items.is_empty() {
+                        out.push_str("# Assigned\n\n");
+                        for t in &assigned_items {
+                            out.push_str(&format_item(t));
+                        }
+                        out.push('\n');
+                        any_output = true;
+                    }
+                }
+
+                if show_review {
+                    let review_items: Vec<_> = items
+                        .iter()
+                        .filter(|t| t.queue_reasons.iter().any(|r| r == "review_requested"))
+                        .collect();
+                    if !review_items.is_empty() {
+                        out.push_str("# Review Requested\n\n");
+                        for t in &review_items {
+                            out.push_str(&format_item(t));
+                        }
+                        out.push('\n');
+                        any_output = true;
+                    }
+                }
+
+                if !any_output {
+                    return Ok("No threads.\n".to_string());
                 }
                 Ok(out)
             }
@@ -526,4 +544,41 @@ pub async fn run(args: &[&str]) -> anyhow::Result<String> {
         Some(config::Command::Tool(tool_cmd)) => g.dispatch(tool_cmd).await,
         None => Ok("gissyphus: no subcommand specified".to_string()),
     }
+}
+
+fn format_item(t: &tools::ActivityItem) -> String {
+    let num = t
+        .subject_number
+        .map(|n| format!("#{n}"))
+        .unwrap_or_default();
+    let unread = if t.unread_events > 0 {
+        format!("●{}", t.unread_events)
+    } else {
+        " ".to_string()
+    };
+    let follow_up = if t.has_follow_up { " ⚑" } else { "" };
+    let status = t
+        .subject_status
+        .as_deref()
+        .map(|s| format!(" ({s})"))
+        .unwrap_or_default();
+    let note = t
+        .note_summary
+        .as_deref()
+        .map(|s| format!(" — {s}"))
+        .unwrap_or_default();
+    let summary = t
+        .triage_summary
+        .as_deref()
+        .map(|s| format!(" [{s}]"))
+        .unwrap_or_default();
+    let labels = if t.labels.is_empty() {
+        String::new()
+    } else {
+        format!(" {{{}}}", t.labels.join(", "))
+    };
+    format!(
+        "{unread} {}/{num} {} [{}]{status}{follow_up}{labels}{summary}{note}\n",
+        t.repo, t.subject_title, t.reason
+    )
 }

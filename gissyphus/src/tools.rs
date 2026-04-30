@@ -134,6 +134,8 @@ pub struct ActivityItem {
     pub has_follow_up: bool,
     pub triage_summary: Option<String>,
     pub queue_reasons: Vec<String>,
+    /// True if this item came from a notification thread (vs queue-only)
+    pub from_notification: bool,
 }
 
 /// Convert a GithubThread to its scope string: `github:owner/repo#number`
@@ -265,6 +267,7 @@ pub async fn query_activity(
                 .filter(|s| !s.summary.is_empty())
                 .map(|s| s.summary.clone()),
             queue_reasons,
+            from_notification: true,
         });
     }
 
@@ -304,6 +307,7 @@ pub async fn query_activity(
                 .get(&(q.repo.as_str(), q.number))
                 .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
                 .unwrap_or_default(),
+            from_notification: false,
         });
     }
 

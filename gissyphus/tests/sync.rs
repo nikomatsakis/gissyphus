@@ -610,11 +610,38 @@ async fn ls_includes_queue_items() {
     h.sync_once(gh.base_url()).await.unwrap();
 
     let out = h.run(&["ls"]).await.unwrap();
-    // Queue item "Assigned task" should appear in ls even though
-    // it may not have a notification thread (it does overlap with
-    // Hello-World in our fixture, but the queue reason should show)
     assert!(
-        out.contains("← assigned"),
-        "expected queue reason in ls: {out}"
+        out.contains("# Assigned"),
+        "expected Assigned section in ls: {out}"
+    );
+    assert!(
+        out.contains("# Notifications"),
+        "expected Notifications section in ls: {out}"
+    );
+}
+
+#[tokio::test]
+async fn ls_section_flags() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // --assigned only shows Assigned section
+    let out = h.run(&["ls", "--assigned"]).await.unwrap();
+    assert!(out.contains("# Assigned"), "expected Assigned: {out}");
+    assert!(
+        !out.contains("# Notifications"),
+        "should not have Notifications: {out}"
+    );
+
+    // --notifications only shows Notifications section
+    let out = h.run(&["ls", "--notifications"]).await.unwrap();
+    assert!(
+        out.contains("# Notifications"),
+        "expected Notifications: {out}"
+    );
+    assert!(
+        !out.contains("# Assigned"),
+        "should not have Assigned: {out}"
     );
 }

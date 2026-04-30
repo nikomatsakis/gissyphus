@@ -85,6 +85,15 @@ pub enum ToolCommand {
         /// Filter by notification reason
         #[arg(long)]
         reason: Option<String>,
+        /// Show only the Notifications section
+        #[arg(long)]
+        notifications: bool,
+        /// Show only the Assigned section
+        #[arg(long)]
+        assigned: bool,
+        /// Show only the Review Requested section
+        #[arg(long)]
+        review_requested: bool,
     },
     /// Show thread detail
     Show { scope: String },
