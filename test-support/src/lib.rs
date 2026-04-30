@@ -33,7 +33,7 @@ impl TestHarness {
     /// Run one sync cycle against a fake GitHub server.
     pub async fn sync_once(&self, base_url: &str) -> anyhow::Result<()> {
         let mut g = self.open_gissyphus(base_url).await?;
-        g.sync_once().await
+        g.sync_once(|_| {}).await
     }
 
     /// Get thread detail, fetching from a fake GitHub server.

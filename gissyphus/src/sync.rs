@@ -4,16 +4,27 @@ use crate::db::{GithubSubject, GithubThread, MyQueue};
 use crate::github::{self, NotificationThread};
 
 /// Run one sync cycle: poll notifications and sync the queue.
-pub async fn sync_once(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
+pub async fn sync_once(db: &mut Db, base_url: &str, progress: impl Fn(&str)) -> anyhow::Result<()> {
+    progress("Polling notifications...");
     let threads = github::poll_notifications(base_url).await?;
-    for t in threads {
+    progress(&format!("Got {} notifications", threads.len()));
+    for (i, t) in threads.iter().enumerate() {
         let needs_subject_refresh = check_needs_subject_refresh(db, &t).await?;
         upsert_thread(db, &t).await?;
         if needs_subject_refresh {
+            progress(&format!(
+                "  [{}/{}] Fetching metadata for {}/{}",
+                i + 1,
+                threads.len(),
+                t.repo,
+                t.subject_number.map(|n| n.to_string()).unwrap_or_default()
+            ));
             refresh_subject(db, base_url, &t).await?;
         }
     }
-    sync_queue(db, base_url).await?;
+    progress("Syncing queue (assignments + review requests)...");
+    sync_queue(db, base_url, &progress).await?;
+    progress("Sync complete.");
     Ok(())
 }
 
@@ -148,7 +159,7 @@ async fn upsert_thread(db: &mut Db, t: &NotificationThread) -> anyhow::Result<()
 
 /// Sync the "blocked on me" queue from GitHub search API.
 /// Replaces all existing queue items with fresh results.
-async fn sync_queue(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
+async fn sync_queue(db: &mut Db, base_url: &str, progress: &impl Fn(&str)) -> anyhow::Result<()> {
     // Delete all existing queue items
     MyQueue::all()
         .delete()
@@ -164,6 +175,7 @@ async fn sync_queue(db: &mut Db, base_url: &str) -> anyhow::Result<()> {
 
     for (query, reason) in searches {
         let items = github::search_issues(base_url, query).await?;
+        progress(&format!("  {reason}: {} items", items.len()));
         for item in items {
             let labels_json = serde_json::to_string(&item.labels)?;
             MyQueue::create()

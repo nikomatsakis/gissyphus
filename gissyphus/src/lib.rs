@@ -284,7 +284,7 @@ impl Gissyphus {
                 ))
             }
             ToolCommand::Sync => {
-                self.sync_once().await?;
+                self.sync_once(|msg| eprintln!("{msg}")).await?;
                 Ok("Synced.\n".to_string())
             }
             ToolCommand::Queue { reason } => {
@@ -377,8 +377,8 @@ impl Gissyphus {
     }
 
     /// Run one sync cycle: poll notifications and upsert into the database.
-    pub async fn sync_once(&mut self) -> anyhow::Result<()> {
-        sync::sync_once(&mut self.db, &self.github_base_url).await
+    pub async fn sync_once(&mut self, progress: impl Fn(&str)) -> anyhow::Result<()> {
+        sync::sync_once(&mut self.db, &self.github_base_url, progress).await
     }
 
     /// Build an MCP server backed by this Gissyphus instance.

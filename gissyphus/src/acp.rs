@@ -183,7 +183,7 @@ impl ConnectTo<Conductor> for GissyphusProxy {
                                 info!(?session_id, "session started, syncing notifications");
                                 {
                                     let mut g = gissyphus.lock().await;
-                                    if let Err(e) = g.sync_once().await {
+                                    if let Err(e) = g.sync_once(|_| {}).await {
                                         tracing::warn!(?e, "sync failed, continuing anyway");
                                     }
                                 }
