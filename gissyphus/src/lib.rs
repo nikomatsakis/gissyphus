@@ -108,8 +108,13 @@ impl Gissyphus {
                     } else {
                         format!(" {{{}}}", t.labels.join(", "))
                     };
+                    let queue = if t.queue_reasons.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ← {}", t.queue_reasons.join(", "))
+                    };
                     out.push_str(&format!(
-                        "{unread} {}/{num} {} [{}]{status}{follow_up}{labels}{summary}{note}\n",
+                        "{unread} {}/{num} {} [{}]{status}{follow_up}{labels}{queue}{summary}{note}\n",
                         t.repo, t.subject_title, t.reason
                     ));
                 }

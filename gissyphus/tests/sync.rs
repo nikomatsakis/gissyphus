@@ -602,3 +602,19 @@ async fn queue_replaced_on_resync() {
 
     assert_eq!(count1, count2, "queue should not duplicate on resync");
 }
+
+#[tokio::test]
+async fn ls_includes_queue_items() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h.run(&["ls"]).await.unwrap();
+    // Queue item "Assigned task" should appear in ls even though
+    // it may not have a notification thread (it does overlap with
+    // Hello-World in our fixture, but the queue reason should show)
+    assert!(
+        out.contains("← assigned"),
+        "expected queue reason in ls: {out}"
+    );
+}

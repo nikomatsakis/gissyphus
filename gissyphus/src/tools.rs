@@ -133,6 +133,7 @@ pub struct ActivityItem {
     pub unread_events: usize,
     pub has_follow_up: bool,
     pub triage_summary: Option<String>,
+    pub queue_reasons: Vec<String>,
 }
 
 /// Convert a GithubThread to its scope string: `github:owner/repo#number`
@@ -178,6 +179,10 @@ pub async fn query_activity(
         .exec(db)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let queue = MyQueue::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let note_map: std::collections::HashMap<&str, &str> = notes
         .iter()
@@ -192,7 +197,18 @@ pub async fn query_activity(
     let state_map: std::collections::HashMap<i32, &ThreadState> =
         states.iter().map(|s| (s.thread_id, s)).collect();
 
+    // Build queue map: (repo, number) → list of reasons
+    let mut queue_map: std::collections::HashMap<(&str, i32), Vec<&str>> =
+        std::collections::HashMap::new();
+    for q in &queue {
+        queue_map
+            .entry((q.repo.as_str(), q.number))
+            .or_default()
+            .push(&q.reason);
+    }
+
     let mut items = Vec::new();
+    let mut seen: std::collections::HashSet<(String, i32)> = std::collections::HashSet::new();
     for t in &threads {
         if let Some(since) = since {
             if t.updated_at.as_str() <= since {
@@ -221,6 +237,14 @@ pub async fn query_activity(
         let state = state_map.get(&t.id);
         let read_up_to = state.and_then(|s| s.read_up_to);
         let unread_events = count_unread(&events, t.id, read_up_to);
+        let queue_reasons: Vec<String> = t
+            .subject_number
+            .and_then(|n| queue_map.get(&(t.repo.as_str(), n)))
+            .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
+            .unwrap_or_default();
+        if let Some(n) = t.subject_number {
+            seen.insert((t.repo.clone(), n));
+        }
         items.push(ActivityItem {
             repo: t.repo.clone(),
             subject_type: t.subject_type.clone(),
@@ -240,8 +264,49 @@ pub async fn query_activity(
             triage_summary: state
                 .filter(|s| !s.summary.is_empty())
                 .map(|s| s.summary.clone()),
+            queue_reasons,
         });
     }
+
+    // Add queue items that don't have a matching notification thread
+    for q in &queue {
+        if seen.contains(&(q.repo.clone(), q.number)) {
+            continue;
+        }
+        let ts = format!("github:{}#{}", q.repo, q.number);
+        if let Some(prefix) = scope {
+            if !scope_matches(&ts, prefix) {
+                continue;
+            }
+        }
+        if let Some(since) = since {
+            if q.updated_at.as_str() <= since {
+                continue;
+            }
+        }
+        seen.insert((q.repo.clone(), q.number));
+        items.push(ActivityItem {
+            repo: q.repo.clone(),
+            subject_type: q.kind.clone(),
+            subject_number: Some(q.number),
+            subject_title: q.title.clone(),
+            reason: q.reason.clone(),
+            unread: false,
+            updated_at: q.updated_at.clone(),
+            new_event_count: 0,
+            note_summary: note_map.get(ts.as_str()).map(|s| s.to_string()),
+            subject_status: Some(q.status.clone()),
+            labels: serde_json::from_str(&q.labels).unwrap_or_default(),
+            unread_events: 0,
+            has_follow_up: false,
+            triage_summary: None,
+            queue_reasons: queue_map
+                .get(&(q.repo.as_str(), q.number))
+                .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
+                .unwrap_or_default(),
+        });
+    }
+
     Ok(items)
 }
 
