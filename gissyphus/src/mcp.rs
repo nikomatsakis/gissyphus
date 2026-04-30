@@ -92,10 +92,12 @@ pub fn build_mcp_server<R: Role>(
             agent_client_protocol::tool_fn_mut!(),
         )
         .tool_fn_mut(
-            "show-content",
-            "Fetch and display verbatim content from a GitHub URL to the user. \
-             Use this instead of summarizing — the user sees the raw text. \
-             Supports: issue/PR comments (URL#issuecomment-ID), issue/PR body (URL).",
+            "present-content",
+            "Fetch GitHub content and display it directly to the human. \
+             The content is streamed to the user's screen — you will NOT see it in the tool result. \
+             You only receive a confirmation that it was displayed. Do not re-fetch or re-summarize. \
+             Supports: issue/PR comments (URL#issuecomment-ID), review comments (URL#discussion_rID), \
+             reviews (URL#pullrequestreview-ID), issue/PR body (URL).",
             {
                 let gissyphus = gissyphus.clone();
                 async move |params: ShowContentParams, _cx| {
@@ -115,7 +117,7 @@ pub fn build_mcp_server<R: Role>(
                                 let _ = tx.send(text).await;
                                 Ok(ShowContentOutput {
                                     message: format!(
-                                        "Displayed {} by @{author}",
+                                        "Content displayed to user: {} by @{author}. The human can see it — do not repeat or summarize it.",
                                         content.content_type
                                     ),
                                 })

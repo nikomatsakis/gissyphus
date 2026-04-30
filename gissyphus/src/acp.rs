@@ -29,12 +29,15 @@ Use it to query GitHub notifications, manage notes, and track triage state.
 2. Drill into a thread with `gissyphus show <scope>`.
    The output includes comment URLs you can pass to show-content.
 
-3. To see exact comment text, use `gissyphus show-content <github-url>`.
-   **Default behavior: show full content.** Unless the user explicitly
-   asks for a summary, always use show-content to display comments
+3. To see exact comment text, use `present-content` with a GitHub URL.
+   This tool displays content **directly to the human** — you will NOT
+   see the content in the tool result, only a confirmation. Do not
+   re-fetch, repeat, or summarize what was presented.
+   **Default behavior: present full content.** Unless the user explicitly
+   asks for a summary, always use present-content to display comments
    verbatim. The user wants to read the actual text, not your summary.
    The show command output includes clickable URLs for each comment —
-   pass those directly to show-content.
+   pass those directly to present-content.
 
 4. After reviewing, update triage state:
    - `mark-read <scope>` — mark all current events as read
