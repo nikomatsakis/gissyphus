@@ -14,6 +14,7 @@ pub struct NotificationThread {
     pub reason: String,
     pub unread: bool,
     pub updated_at: String,
+    pub archived: bool,
 }
 
 /// A parsed comment from the GitHub API.
@@ -41,6 +42,8 @@ struct ApiNotification {
 #[derive(Deserialize)]
 struct ApiRepository {
     full_name: String,
+    #[serde(default)]
+    archived: bool,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +87,7 @@ fn parse_notifications(json: &str) -> anyhow::Result<Vec<NotificationThread>> {
                 reason: n.reason,
                 unread: n.unread,
                 updated_at: n.updated_at,
+                archived: n.repository.archived,
             }
         })
         .collect())

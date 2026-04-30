@@ -11,6 +11,9 @@ pub async fn sync_once(db: &mut Db, base_url: &str, progress: impl Fn(&str)) -> 
     let threads = github::poll_notifications(base_url).await?;
     progress(&format!("Got {} notifications", threads.len()));
     for (i, t) in threads.iter().enumerate() {
+        if t.archived {
+            continue;
+        }
         let needs_subject_refresh = check_needs_subject_refresh(db, t).await?;
         upsert_thread(db, t).await?;
         if needs_subject_refresh {
@@ -27,7 +30,7 @@ pub async fn sync_once(db: &mut Db, base_url: &str, progress: impl Fn(&str)) -> 
 
     // Add unread notifications to the queue
     for t in &threads {
-        if t.unread {
+        if t.unread && !t.archived {
             if let Some(n) = t.subject_number {
                 let scope = format!("github:{}#{n}", t.repo);
                 upsert_queue_item(db, &scope, "notification", true).await?;
