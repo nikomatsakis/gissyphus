@@ -645,3 +645,21 @@ async fn ls_section_flags() {
         "should not have Assigned: {out}"
     );
 }
+
+#[tokio::test]
+async fn show_works_on_queue_only_item() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // "Assigned task" #99 comes from the queue (search API), not notifications.
+    // show should work because sync_queue creates a github_threads row.
+    let out = h
+        .get_thread_detail("github:octocat/Hello-World#99", gh.base_url())
+        .await
+        .unwrap();
+    assert!(
+        out.contains("Assigned task"),
+        "expected queue item title in show: {out}"
+    );
+}

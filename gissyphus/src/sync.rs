@@ -191,8 +191,54 @@ async fn sync_queue(db: &mut Db, base_url: &str, progress: &impl Fn(&str)) -> an
                 .exec(db)
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+            // Ensure a github_threads row exists so show/triage commands work
+            ensure_thread_for_queue_item(db, &item, reason).await?;
         }
     }
+
+    Ok(())
+}
+
+/// Ensure a github_threads row exists for a queue item.
+/// Uses a synthetic github_id since search results don't have notification IDs.
+async fn ensure_thread_for_queue_item(
+    db: &mut Db,
+    item: &github::SearchItem,
+    reason: &str,
+) -> anyhow::Result<()> {
+    // Check if a thread already exists for this repo+number
+    let existing = GithubThread::filter(
+        GithubThread::fields()
+            .repo()
+            .eq(&item.repo)
+            .and(GithubThread::fields().subject_number().eq(item.number)),
+    )
+    .first()
+    .exec(db)
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if existing.is_some() {
+        return Ok(());
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let synthetic_id = format!("queue:{}#{}", item.repo, item.number);
+    GithubThread::create()
+        .github_id(&synthetic_id)
+        .repo(&item.repo)
+        .subject_type(&item.kind)
+        .subject_number(Some(item.number))
+        .subject_title(&item.title)
+        .subject_url("")
+        .reason(reason)
+        .unread(false)
+        .updated_at(&item.updated_at)
+        .created_at(&now)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     Ok(())
 }
