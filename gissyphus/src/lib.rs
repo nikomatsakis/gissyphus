@@ -296,6 +296,18 @@ impl Gissyphus {
                 self.sync_once(|msg| eprintln!("{msg}")).await?;
                 Ok("Synced.\n".to_string())
             }
+            ToolCommand::QueueAdd { scope, reason } => {
+                tools::queue_add(&mut self.db, scope, reason).await?;
+                Ok(format!("Added to queue: {scope} [{reason}]\n"))
+            }
+            ToolCommand::QueueDismiss { scope } => {
+                tools::queue_dismiss(&mut self.db, scope).await?;
+                Ok(format!("Dismissed: {scope}\n"))
+            }
+            ToolCommand::QueueRemove { scope } => {
+                tools::queue_remove(&mut self.db, scope).await?;
+                Ok(format!("Removed from queue: {scope}\n"))
+            }
             ToolCommand::Queue { reason } => {
                 let items = tools::list_queue(&mut self.db, reason.as_deref()).await?;
                 if items.is_empty() {
@@ -303,16 +315,8 @@ impl Gissyphus {
                 }
                 let mut out = String::new();
                 for q in &items {
-                    let num = format!("#{}", q.number);
-                    let labels = if q.labels.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {{{}}}", q.labels.join(", "))
-                    };
-                    out.push_str(&format!(
-                        "  {}/{num} {} ({}) [{}]{labels}\n",
-                        q.repo, q.title, q.status, q.reason
-                    ));
+                    let auto = if q.auto_managed { " (auto)" } else { "" };
+                    out.push_str(&format!("  {} [{}]{auto}\n", q.scope, q.reason));
                 }
                 Ok(out)
             }

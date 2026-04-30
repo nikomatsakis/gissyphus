@@ -137,38 +137,27 @@ pub struct ThreadState {
     pub has_follow_up: bool,
 }
 
-/// Items blocked on the user — assignments and review requests.
-/// Synced from GitHub search API; contents are replaced on each sync.
+/// The user's curated attention list. Items are added automatically
+/// (from notifications and saved searches) or manually by the agent.
 #[derive(Debug, toasty::Model)]
 pub struct MyQueue {
     #[key]
     #[auto]
     pub id: i32,
 
-    /// "owner/repo"
-    pub repo: String,
+    /// Thread scope (e.g. "github:rust-lang/rust#123")
+    pub scope: String,
 
-    /// Issue/PR number
-    pub number: i32,
-
-    /// Issue/PR title
-    pub title: String,
-
-    /// "Issue" or "PullRequest"
-    pub kind: String,
-
-    /// Why it's in the queue: "assigned", "review_requested"
+    /// Why it's in the queue: search name, "notification", or agent-chosen reason
     pub reason: String,
 
-    /// "open", "closed", "merged"
-    pub status: String,
+    /// true = managed by sync (removed when search/notification no longer returns it)
+    /// false = agent-managed (persists until explicitly removed)
+    pub auto_managed: bool,
 
-    pub author: Option<String>,
-
-    /// JSON array of label names
-    pub labels: String,
-
-    pub updated_at: String,
+    /// true = user/agent dismissed this; hidden from ls but not deleted
+    /// (prevents auto re-add from same reason)
+    pub dismissed: bool,
 }
 
 /// A saved search query that feeds into the queue during sync.
@@ -187,7 +176,7 @@ pub struct SavedSearch {
 }
 
 /// Current schema version. Bump this whenever models change.
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 
 /// Open (or create) the database at the given path.
 /// If the schema version doesn't match, nuke all tables and recreate.

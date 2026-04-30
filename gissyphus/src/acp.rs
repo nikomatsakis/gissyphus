@@ -26,10 +26,19 @@ Use it to query GitHub notifications, manage notes, and track triage state.
    - `ls --label bug` — threads with a specific label
    Flags combine with AND. Scope prefix filters by org/repo/thread.
 
-   Use `gissyphus queue` to see things blocked on the user (assignments
-   and review requests across all orgs). Filter with `--reason assigned`
-   or `--reason review_requested`. Queue items may not have notification
-   threads — use `show` to drill in and it will fetch on demand.
+   Use `gissyphus queue` to see the user's curated attention list.
+   The queue surfaces things the user should care about. Items appear
+   automatically from notifications and saved searches (marked auto),
+   and you can also add items manually. Use it to track things the
+   user is monitoring or interested in.
+
+   - `queue-add <scope> <reason>` — manually add (persists until removed)
+   - `queue-dismiss <scope>` — hide an item (won't be re-added by auto sync)
+   - `queue-remove <scope>` — hard delete
+
+   Auto-managed items are removed when their source no longer returns
+   them (e.g. unassigned, PR merged). Dismissed items stay hidden even
+   if the search still returns them — unless manually re-added.
 
    Use `ls --section <name>` to show only one queue section, or
    `ls --notifications` for just notifications.

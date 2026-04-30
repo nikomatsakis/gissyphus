@@ -551,10 +551,7 @@ async fn sync_populates_queue() {
     h.sync_once(gh.base_url()).await.unwrap();
 
     let out = h.run(&["queue"]).await.unwrap();
-    assert!(
-        out.contains("Assigned task"),
-        "expected queue item in: {out}"
-    );
+    // Search results and notifications should populate the queue
     assert!(
         out.contains("[assigned]"),
         "expected assigned reason in: {out}"
@@ -567,8 +564,6 @@ async fn queue_filters_by_reason() {
     let gh = FakeGitHub::start().await;
     h.sync_once(gh.base_url()).await.unwrap();
 
-    // Filter to review_requested — our fake returns same items for both searches,
-    // so both reasons exist
     let out = h
         .run(&["queue", "--reason", "review_requested"])
         .await
@@ -578,7 +573,6 @@ async fn queue_filters_by_reason() {
         "expected review_requested in: {out}"
     );
 
-    // Filter to a reason that doesn't exist
     let out = h.run(&["queue", "--reason", "nonexistent"]).await.unwrap();
     assert!(
         out.contains("Queue is empty"),
@@ -587,7 +581,7 @@ async fn queue_filters_by_reason() {
 }
 
 #[tokio::test]
-async fn queue_replaced_on_resync() {
+async fn queue_no_duplicates_on_resync() {
     let h = test_support::TestHarness::new();
     let gh = FakeGitHub::start().await;
 
@@ -595,7 +589,7 @@ async fn queue_replaced_on_resync() {
     let out1 = h.run(&["queue"]).await.unwrap();
     let count1 = out1.lines().filter(|l| !l.is_empty()).count();
 
-    // Sync again — should replace, not duplicate
+    // Sync again — upsert should not duplicate
     h.sync_once(gh.base_url()).await.unwrap();
     let out2 = h.run(&["queue"]).await.unwrap();
     let count2 = out2.lines().filter(|l| !l.is_empty()).count();
@@ -694,4 +688,93 @@ async fn queue_search_crud() {
     assert!(!out.contains("fcp_pending"), "should be removed: {out}");
     // Defaults still there
     assert!(out.contains("assigned"), "defaults should survive: {out}");
+}
+
+#[tokio::test]
+async fn queue_add_and_dismiss() {
+    let h = test_support::TestHarness::new();
+
+    // Agent adds an item manually
+    h.run(&["queue-add", "github:octocat/Hello-World#999", "monitoring"])
+        .await
+        .unwrap();
+
+    let out = h.run(&["queue"]).await.unwrap();
+    assert!(
+        out.contains("Hello-World#999"),
+        "expected added item: {out}"
+    );
+    assert!(out.contains("[monitoring]"), "expected reason: {out}");
+
+    // Dismiss it
+    h.run(&["queue-dismiss", "github:octocat/Hello-World#999"])
+        .await
+        .unwrap();
+
+    let out = h.run(&["queue"]).await.unwrap();
+    assert!(
+        !out.contains("Hello-World#999"),
+        "dismissed item should be hidden: {out}"
+    );
+}
+
+#[tokio::test]
+async fn queue_dismiss_prevents_auto_readd() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+
+    // Sync to populate queue
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h.run(&["queue"]).await.unwrap();
+    assert!(
+        out.contains("[assigned]"),
+        "should have assigned items: {out}"
+    );
+
+    // Dismiss all assigned items for Hello-World#99
+    h.run(&["queue-dismiss", "github:octocat/Hello-World#99"])
+        .await
+        .unwrap();
+
+    // Sync again — dismissed item should not reappear
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h.run(&["queue"]).await.unwrap();
+    assert!(
+        !out.contains("Hello-World#99"),
+        "dismissed item should stay hidden after resync: {out}"
+    );
+}
+
+#[tokio::test]
+async fn queue_remove_hard_deletes() {
+    let h = test_support::TestHarness::new();
+
+    h.run(&["queue-add", "github:test/repo#1", "tracking"])
+        .await
+        .unwrap();
+
+    h.run(&["queue-remove", "github:test/repo#1"])
+        .await
+        .unwrap();
+
+    let out = h.run(&["queue"]).await.unwrap();
+    assert!(
+        !out.contains("test/repo#1"),
+        "removed item should be gone: {out}"
+    );
+}
+
+#[tokio::test]
+async fn notifications_appear_in_queue() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    let out = h.run(&["queue"]).await.unwrap();
+    assert!(
+        out.contains("[notification]"),
+        "unread notifications should appear in queue: {out}"
+    );
 }

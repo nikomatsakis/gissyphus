@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use toasty::Db;
 
 use crate::db::{GithubSubject, GithubThread, MyQueue, SavedSearch};
@@ -9,8 +11,8 @@ pub async fn sync_once(db: &mut Db, base_url: &str, progress: impl Fn(&str)) -> 
     let threads = github::poll_notifications(base_url).await?;
     progress(&format!("Got {} notifications", threads.len()));
     for (i, t) in threads.iter().enumerate() {
-        let needs_subject_refresh = check_needs_subject_refresh(db, &t).await?;
-        upsert_thread(db, &t).await?;
+        let needs_subject_refresh = check_needs_subject_refresh(db, t).await?;
+        upsert_thread(db, t).await?;
         if needs_subject_refresh {
             progress(&format!(
                 "  [{}/{}] Fetching metadata for {}/{}",
@@ -19,35 +21,133 @@ pub async fn sync_once(db: &mut Db, base_url: &str, progress: impl Fn(&str)) -> 
                 t.repo,
                 t.subject_number.map(|n| n.to_string()).unwrap_or_default()
             ));
-            refresh_subject(db, base_url, &t).await?;
+            refresh_subject(db, base_url, t).await?;
         }
     }
-    progress("Syncing queue (assignments + review requests)...");
-    sync_queue(db, base_url, &progress).await?;
+
+    // Add unread notifications to the queue
+    for t in &threads {
+        if t.unread {
+            if let Some(n) = t.subject_number {
+                let scope = format!("github:{}#{n}", t.repo);
+                upsert_queue_item(db, &scope, "notification", true).await?;
+            }
+        }
+    }
+
+    progress("Syncing queue searches...");
+    sync_queue_searches(db, base_url, &progress).await?;
     progress("Sync complete.");
     Ok(())
 }
 
-/// Check if the thread's updated_at differs from what we have stored.
+/// Upsert a queue item. If it already exists with the same scope+reason,
+/// preserve dismissed flag. Never overwrites agent-managed items.
+pub async fn upsert_queue_item(
+    db: &mut Db,
+    scope: &str,
+    reason: &str,
+    auto_managed: bool,
+) -> anyhow::Result<()> {
+    let existing = MyQueue::filter(
+        MyQueue::fields()
+            .scope()
+            .eq(scope)
+            .and(MyQueue::fields().reason().eq(reason)),
+    )
+    .first()
+    .exec(db)
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if existing.is_some() {
+        return Ok(()); // Already exists, don't touch it
+    }
+
+    MyQueue::create()
+        .scope(scope)
+        .reason(reason)
+        .auto_managed(auto_managed)
+        .dismissed(false)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(())
+}
+
+/// Sync saved searches into the queue. Adds new items, prunes stale auto items.
+async fn sync_queue_searches(
+    db: &mut Db,
+    base_url: &str,
+    progress: &impl Fn(&str),
+) -> anyhow::Result<()> {
+    let searches = SavedSearch::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    for search in &searches {
+        let items = github::search_issues(base_url, &search.query).await?;
+        progress(&format!("  {}: {} items", search.name, items.len()));
+
+        // Track which scopes this search returned
+        let mut current_scopes = HashSet::new();
+
+        for item in &items {
+            let scope = format!("github:{}#{}", item.repo, item.number);
+            current_scopes.insert(scope.clone());
+
+            // Ensure a github_threads row exists
+            ensure_thread_for_search_item(db, item, &search.name).await?;
+
+            // Upsert into queue
+            upsert_queue_item(db, &scope, &search.name, true).await?;
+        }
+
+        // Prune auto-managed items for this search that are no longer in results
+        let all_queue = MyQueue::all()
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        for item in all_queue {
+            if item.reason == search.name
+                && item.auto_managed
+                && !current_scopes.contains(&item.scope)
+            {
+                MyQueue::filter(
+                    MyQueue::fields()
+                        .scope()
+                        .eq(&item.scope)
+                        .and(MyQueue::fields().reason().eq(&item.reason)),
+                )
+                .delete()
+                .exec(db)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// --- GitHub-specific helpers (unchanged) ---
+
 async fn check_needs_subject_refresh(db: &mut Db, t: &NotificationThread) -> anyhow::Result<bool> {
-    // Only fetch subjects for PRs and Issues
     if t.subject_type != "PullRequest" && t.subject_type != "Issue" {
         return Ok(false);
     }
-
     let existing = GithubThread::filter(GithubThread::fields().github_id().eq(&t.github_id))
         .first()
         .exec(db)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-
     match existing {
-        None => Ok(true), // New thread, always fetch
+        None => Ok(true),
         Some(row) => Ok(row.updated_at != t.updated_at),
     }
 }
 
-/// Fetch and upsert subject metadata for a thread.
 async fn refresh_subject(
     db: &mut Db,
     base_url: &str,
@@ -61,13 +161,11 @@ async fn refresh_subject(
         .repo
         .split_once('/')
         .ok_or_else(|| anyhow::anyhow!("invalid repo: {}", t.repo))?;
-
     let meta = match t.subject_type.as_str() {
         "PullRequest" => github::fetch_pull_request(base_url, owner, repo, number).await?,
         "Issue" => github::fetch_issue(base_url, owner, repo, number).await?,
         _ => return Ok(()),
     };
-
     upsert_subject(db, &t.repo, number, &meta).await
 }
 
@@ -157,57 +255,12 @@ async fn upsert_thread(db: &mut Db, t: &NotificationThread) -> anyhow::Result<()
     Ok(())
 }
 
-/// Sync the "blocked on me" queue from GitHub search API.
-/// Replaces all existing queue items with fresh results.
-async fn sync_queue(db: &mut Db, base_url: &str, progress: &impl Fn(&str)) -> anyhow::Result<()> {
-    // Delete all existing queue items
-    MyQueue::all()
-        .delete()
-        .exec(db)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-
-    // Fetch assignments and review requests
-    let searches = SavedSearch::all()
-        .exec(db)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-
-    for search in &searches {
-        let items = github::search_issues(base_url, &search.query).await?;
-        progress(&format!("  {}: {} items", search.name, items.len()));
-        for item in items {
-            let labels_json = serde_json::to_string(&item.labels)?;
-            MyQueue::create()
-                .repo(&item.repo)
-                .number(item.number)
-                .title(&item.title)
-                .kind(&item.kind)
-                .reason(&search.name)
-                .status(&item.status)
-                .author(item.author.clone())
-                .labels(&labels_json)
-                .updated_at(&item.updated_at)
-                .exec(db)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-
-            // Ensure a github_threads row exists so show/triage commands work
-            ensure_thread_for_queue_item(db, &item, &search.name).await?;
-        }
-    }
-
-    Ok(())
-}
-
-/// Ensure a github_threads row exists for a queue item.
-/// Uses a synthetic github_id since search results don't have notification IDs.
-async fn ensure_thread_for_queue_item(
+/// Ensure a github_threads row exists for a search result item.
+async fn ensure_thread_for_search_item(
     db: &mut Db,
     item: &github::SearchItem,
     reason: &str,
 ) -> anyhow::Result<()> {
-    // Check if a thread already exists for this repo+number
     let existing = GithubThread::filter(
         GithubThread::fields()
             .repo()

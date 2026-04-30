@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use toasty::Db;
 
 use crate::db::{
@@ -201,18 +203,19 @@ pub async fn query_activity(
     let state_map: std::collections::HashMap<i32, &ThreadState> =
         states.iter().map(|s| (s.thread_id, s)).collect();
 
-    // Build queue map: (repo, number) → list of reasons
-    let mut queue_map: std::collections::HashMap<(&str, i32), Vec<&str>> =
+    // Build queue map: scope → list of non-dismissed reasons
+    let mut queue_map: std::collections::HashMap<&str, Vec<&str>> =
         std::collections::HashMap::new();
     for q in &queue {
-        queue_map
-            .entry((q.repo.as_str(), q.number))
-            .or_default()
-            .push(&q.reason);
+        if !q.dismissed {
+            queue_map
+                .entry(q.scope.as_str())
+                .or_default()
+                .push(&q.reason);
+        }
     }
 
     let mut items = Vec::new();
-    let mut seen: std::collections::HashSet<(String, i32)> = std::collections::HashSet::new();
     for t in &threads {
         if let Some(since) = since {
             if t.updated_at.as_str() <= since {
@@ -241,14 +244,10 @@ pub async fn query_activity(
         let state = state_map.get(&t.id);
         let read_up_to = state.and_then(|s| s.read_up_to);
         let unread_events = count_unread(&events, t.id, read_up_to);
-        let queue_reasons: Vec<String> = t
-            .subject_number
-            .and_then(|n| queue_map.get(&(t.repo.as_str(), n)))
+        let queue_reasons: Vec<String> = queue_map
+            .get(ts.as_str())
             .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
             .unwrap_or_default();
-        if let Some(n) = t.subject_number {
-            seen.insert((t.repo.clone(), n));
-        }
         items.push(ActivityItem {
             repo: t.repo.clone(),
             subject_type: t.subject_type.clone(),
@@ -274,43 +273,61 @@ pub async fn query_activity(
     }
 
     // Add queue items that don't have a matching notification thread
+    let seen_scopes: HashSet<String> = items
+        .iter()
+        .filter_map(|i| i.subject_number.map(|n| format!("github:{}#{n}", i.repo)))
+        .collect();
+
     for q in &queue {
-        if seen.contains(&(q.repo.clone(), q.number)) {
+        if q.dismissed {
             continue;
         }
-        let ts = format!("github:{}#{}", q.repo, q.number);
+        if seen_scopes.contains(&q.scope) {
+            continue;
+        }
         if let Some(prefix) = scope {
-            if !scope_matches(&ts, prefix) {
+            if !scope_matches(&q.scope, prefix) {
                 continue;
             }
         }
-        if let Some(since) = since {
-            if q.updated_at.as_str() <= since {
-                continue;
+        // Look up thread data if available
+        if let Some((owner, repo, number)) = parse_thread_scope(&q.scope) {
+            let full_repo = format!("{owner}/{repo}");
+            let thread = threads
+                .iter()
+                .find(|t| t.repo == full_repo && t.subject_number == Some(number));
+            if let Some(t) = thread {
+                if let Some(since) = since {
+                    if t.updated_at.as_str() <= since {
+                        continue;
+                    }
+                }
+                let subject = subject_map.get(&(t.repo.as_str(), number));
+                items.push(ActivityItem {
+                    repo: t.repo.clone(),
+                    subject_type: t.subject_type.clone(),
+                    subject_number: Some(number),
+                    subject_title: t.subject_title.clone(),
+                    reason: q.reason.clone(),
+                    unread: false,
+                    updated_at: t.updated_at.clone(),
+                    new_event_count: 0,
+                    note_summary: note_map.get(q.scope.as_str()).map(|s| s.to_string()),
+                    subject_status: subject.map(|s| s.status.clone()),
+                    labels: subject
+                        .and_then(|s| serde_json::from_str(&s.labels).ok())
+                        .unwrap_or_default(),
+                    unread_events: 0,
+                    has_follow_up: false,
+                    triage_summary: None,
+                    queue_reasons: queue_map
+                        .get(q.scope.as_str())
+                        .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
+                        .unwrap_or_default(),
+                    from_notification: false,
+                });
             }
         }
-        seen.insert((q.repo.clone(), q.number));
-        items.push(ActivityItem {
-            repo: q.repo.clone(),
-            subject_type: q.kind.clone(),
-            subject_number: Some(q.number),
-            subject_title: q.title.clone(),
-            reason: q.reason.clone(),
-            unread: false,
-            updated_at: q.updated_at.clone(),
-            new_event_count: 0,
-            note_summary: note_map.get(ts.as_str()).map(|s| s.to_string()),
-            subject_status: Some(q.status.clone()),
-            labels: serde_json::from_str(&q.labels).unwrap_or_default(),
-            unread_events: 0,
-            has_follow_up: false,
-            triage_summary: None,
-            queue_reasons: queue_map
-                .get(&(q.repo.as_str(), q.number))
-                .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
-                .unwrap_or_default(),
-            from_notification: false,
-        });
     }
 
     Ok(items)
@@ -725,15 +742,13 @@ pub async fn list_activity_log(db: &mut Db) -> anyhow::Result<Vec<ActivityLog>> 
 /// A queue item for display.
 #[derive(Debug)]
 pub struct QueueItem {
-    pub repo: String,
-    pub number: i32,
-    pub title: String,
+    pub scope: String,
     pub reason: String,
-    pub status: String,
-    pub labels: Vec<String>,
+    pub auto_managed: bool,
+    pub dismissed: bool,
 }
 
-/// List items in the "blocked on me" queue.
+/// List items in the queue (non-dismissed by default).
 pub async fn list_queue(db: &mut Db, reason: Option<&str>) -> anyhow::Result<Vec<QueueItem>> {
     let items = MyQueue::all()
         .exec(db)
@@ -741,16 +756,78 @@ pub async fn list_queue(db: &mut Db, reason: Option<&str>) -> anyhow::Result<Vec
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(items
         .iter()
+        .filter(|q| !q.dismissed)
         .filter(|q| reason.is_none_or(|r| q.reason == r))
         .map(|q| QueueItem {
-            repo: q.repo.clone(),
-            number: q.number,
-            title: q.title.clone(),
+            scope: q.scope.clone(),
             reason: q.reason.clone(),
-            status: q.status.clone(),
-            labels: serde_json::from_str(&q.labels).unwrap_or_default(),
+            auto_managed: q.auto_managed,
+            dismissed: q.dismissed,
         })
         .collect())
+}
+
+/// Add an item to the queue (agent-managed).
+pub async fn queue_add(db: &mut Db, scope: &str, reason: &str) -> anyhow::Result<()> {
+    // If dismissed for this reason, un-dismiss it
+    let existing = MyQueue::filter(
+        MyQueue::fields()
+            .scope()
+            .eq(scope)
+            .and(MyQueue::fields().reason().eq(reason)),
+    )
+    .first()
+    .exec(db)
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if let Some(mut item) = existing {
+        item.update()
+            .auto_managed(false)
+            .dismissed(false)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    } else {
+        MyQueue::create()
+            .scope(scope)
+            .reason(reason)
+            .auto_managed(false)
+            .dismissed(false)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    Ok(())
+}
+
+/// Dismiss a queue item (hidden but not deleted, prevents auto re-add).
+pub async fn queue_dismiss(db: &mut Db, scope: &str) -> anyhow::Result<()> {
+    let items = MyQueue::filter(MyQueue::fields().scope().eq(scope))
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    for item in items {
+        let mut item = MyQueue::get_by_id(db, &item.id)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        item.update()
+            .dismissed(true)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    Ok(())
+}
+
+/// Hard-remove a queue item (all reasons).
+pub async fn queue_remove(db: &mut Db, scope: &str) -> anyhow::Result<()> {
+    MyQueue::filter(MyQueue::fields().scope().eq(scope))
+        .delete()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(())
 }
 
 /// Add or update a saved search.

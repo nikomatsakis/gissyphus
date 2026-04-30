@@ -134,10 +134,16 @@ pub enum ToolCommand {
     Sync,
     /// Show items blocked on me (assignments + review requests)
     Queue {
-        /// Filter by reason: "assigned" or "review_requested"
+        /// Filter by reason
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Add an item to the queue (agent-managed, persists until removed)
+    QueueAdd { scope: String, reason: String },
+    /// Dismiss a queue item (hidden, won't be re-added automatically)
+    QueueDismiss { scope: String },
+    /// Hard-remove a queue item (all reasons)
+    QueueRemove { scope: String },
     /// Dump full database as JSON
     Dump,
     /// Add a saved search to the queue
