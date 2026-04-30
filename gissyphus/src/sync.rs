@@ -1,6 +1,6 @@
 use toasty::Db;
 
-use crate::db::{GithubSubject, GithubThread, MyQueue};
+use crate::db::{GithubSubject, GithubThread, MyQueue, SavedSearch};
 use crate::github::{self, NotificationThread};
 
 /// Run one sync cycle: poll notifications and sync the queue.
@@ -168,14 +168,14 @@ async fn sync_queue(db: &mut Db, base_url: &str, progress: &impl Fn(&str)) -> an
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     // Fetch assignments and review requests
-    let searches = [
-        ("assignee:@me is:open", "assigned"),
-        ("review-requested:@me is:open", "review_requested"),
-    ];
+    let searches = SavedSearch::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    for (query, reason) in searches {
-        let items = github::search_issues(base_url, query).await?;
-        progress(&format!("  {reason}: {} items", items.len()));
+    for search in &searches {
+        let items = github::search_issues(base_url, &search.query).await?;
+        progress(&format!("  {}: {} items", search.name, items.len()));
         for item in items {
             let labels_json = serde_json::to_string(&item.labels)?;
             MyQueue::create()
@@ -183,7 +183,7 @@ async fn sync_queue(db: &mut Db, base_url: &str, progress: &impl Fn(&str)) -> an
                 .number(item.number)
                 .title(&item.title)
                 .kind(&item.kind)
-                .reason(reason)
+                .reason(&search.name)
                 .status(&item.status)
                 .author(item.author.clone())
                 .labels(&labels_json)
@@ -193,7 +193,7 @@ async fn sync_queue(db: &mut Db, base_url: &str, progress: &impl Fn(&str)) -> an
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
 
             // Ensure a github_threads row exists so show/triage commands work
-            ensure_thread_for_queue_item(db, &item, reason).await?;
+            ensure_thread_for_queue_item(db, &item, &search.name).await?;
         }
     }
 

@@ -31,6 +31,19 @@ Use it to query GitHub notifications, manage notes, and track triage state.
    or `--reason review_requested`. Queue items may not have notification
    threads — use `show` to drill in and it will fetch on demand.
 
+   Use `ls --section <name>` to show only one queue section, or
+   `ls --notifications` for just notifications.
+
+6. Manage queue searches with:
+   - `queue-search-list` — show current saved searches
+   - `queue-search-add <name> <github-search-query>` — add a new search
+   - `queue-search-remove <name>` — remove a search
+   The queue is populated during sync from these saved searches.
+   Default searches: `assigned` (assignee:@me is:open) and
+   `review_requested` (review-requested:@me is:open). Add more
+   based on what the user cares about (e.g. FCP items, PRs in
+   specific orgs).
+
 2. Drill into a thread with `gissyphus show <scope>`.
    The output includes comment URLs you can pass to show-content.
 

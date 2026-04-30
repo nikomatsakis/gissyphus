@@ -611,8 +611,8 @@ async fn ls_includes_queue_items() {
 
     let out = h.run(&["ls"]).await.unwrap();
     assert!(
-        out.contains("# Assigned"),
-        "expected Assigned section in ls: {out}"
+        out.contains("# assigned"),
+        "expected assigned section in ls: {out}"
     );
     assert!(
         out.contains("# Notifications"),
@@ -626,9 +626,9 @@ async fn ls_section_flags() {
     let gh = FakeGitHub::start().await;
     h.sync_once(gh.base_url()).await.unwrap();
 
-    // --assigned only shows Assigned section
-    let out = h.run(&["ls", "--assigned"]).await.unwrap();
-    assert!(out.contains("# Assigned"), "expected Assigned: {out}");
+    // --section assigned only shows that section
+    let out = h.run(&["ls", "--section", "assigned"]).await.unwrap();
+    assert!(out.contains("# assigned"), "expected assigned: {out}");
     assert!(
         !out.contains("# Notifications"),
         "should not have Notifications: {out}"
@@ -641,8 +641,8 @@ async fn ls_section_flags() {
         "expected Notifications: {out}"
     );
     assert!(
-        !out.contains("# Assigned"),
-        "should not have Assigned: {out}"
+        !out.contains("# assigned"),
+        "should not have assigned: {out}"
     );
 }
 
@@ -662,4 +662,36 @@ async fn show_works_on_queue_only_item() {
         out.contains("Assigned task"),
         "expected queue item title in show: {out}"
     );
+}
+
+#[tokio::test]
+async fn queue_search_crud() {
+    let h = test_support::TestHarness::new();
+
+    // Defaults should be seeded
+    let out = h.run(&["queue-search-list"]).await.unwrap();
+    assert!(out.contains("assigned"), "expected default: {out}");
+    assert!(out.contains("review_requested"), "expected default: {out}");
+
+    // Add a custom search
+    h.run(&[
+        "queue-search-add",
+        "fcp_pending",
+        "org:rust-lang label:final-comment-period is:open",
+    ])
+    .await
+    .unwrap();
+
+    let out = h.run(&["queue-search-list"]).await.unwrap();
+    assert!(out.contains("fcp_pending"), "expected custom search: {out}");
+
+    // Remove it
+    h.run(&["queue-search-remove", "fcp_pending"])
+        .await
+        .unwrap();
+
+    let out = h.run(&["queue-search-list"]).await.unwrap();
+    assert!(!out.contains("fcp_pending"), "should be removed: {out}");
+    // Defaults still there
+    assert!(out.contains("assigned"), "defaults should survive: {out}");
 }

@@ -42,8 +42,7 @@ impl Gissyphus {
                 label,
                 reason,
                 notifications,
-                assigned,
-                review_requested,
+                section,
             } => {
                 let items =
                     tools::query_activity(&mut self.db, scope.as_deref(), since.as_deref()).await?;
@@ -81,11 +80,13 @@ impl Gissyphus {
                     return Ok("No threads.\n".to_string());
                 }
 
-                // Determine which sections to show (no flags = all)
-                let show_all = !notifications && !assigned && !review_requested;
-                let show_notif = show_all || *notifications;
-                let show_assigned = show_all || *assigned;
-                let show_review = show_all || *review_requested;
+                // Load saved searches for dynamic queue sections
+                let searches = tools::list_saved_searches(&mut self.db).await?;
+
+                // Determine which sections to show
+                let show_notif = *notifications || section.is_none();
+                let show_section =
+                    |name: &str| section.as_ref().map_or(!*notifications, |s| s == name);
 
                 let mut out = String::new();
                 let mut any_output = false;
@@ -103,29 +104,19 @@ impl Gissyphus {
                     }
                 }
 
-                if show_assigned {
-                    let assigned_items: Vec<_> = items
-                        .iter()
-                        .filter(|t| t.queue_reasons.iter().any(|r| r == "assigned"))
-                        .collect();
-                    if !assigned_items.is_empty() {
-                        out.push_str("# Assigned\n\n");
-                        for t in &assigned_items {
-                            out.push_str(&format_item(t));
-                        }
-                        out.push('\n');
-                        any_output = true;
+                for search in &searches {
+                    if !show_section(&search.name) {
+                        continue;
                     }
-                }
-
-                if show_review {
-                    let review_items: Vec<_> = items
+                    let section_items: Vec<_> = items
                         .iter()
-                        .filter(|t| t.queue_reasons.iter().any(|r| r == "review_requested"))
+                        .filter(|t| t.queue_reasons.iter().any(|r| r == &search.name))
                         .collect();
-                    if !review_items.is_empty() {
-                        out.push_str("# Review Requested\n\n");
-                        for t in &review_items {
+                    if !section_items.is_empty() {
+                        // Title-case the search name for the header
+                        let title = search.name.replace('_', " ");
+                        out.push_str(&format!("# {title}\n\n"));
+                        for t in &section_items {
                             out.push_str(&format_item(t));
                         }
                         out.push('\n');
@@ -390,6 +381,25 @@ impl Gissyphus {
                     "activity_log": activity_json,
                 });
                 Ok(serde_json::to_string_pretty(&dump)?)
+            }
+            ToolCommand::QueueSearchAdd { name, query } => {
+                tools::add_saved_search(&mut self.db, name, query).await?;
+                Ok(format!("Added search '{name}': {query}\n"))
+            }
+            ToolCommand::QueueSearchList => {
+                let searches = tools::list_saved_searches(&mut self.db).await?;
+                if searches.is_empty() {
+                    return Ok("No saved searches.\n".to_string());
+                }
+                let mut out = String::new();
+                for s in &searches {
+                    out.push_str(&format!("  {} — {}\n", s.name, s.query));
+                }
+                Ok(out)
+            }
+            ToolCommand::QueueSearchRemove { name } => {
+                tools::remove_saved_search(&mut self.db, name).await?;
+                Ok(format!("Removed search '{name}'\n"))
             }
         }
     }

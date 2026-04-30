@@ -88,12 +88,9 @@ pub enum ToolCommand {
         /// Show only the Notifications section
         #[arg(long)]
         notifications: bool,
-        /// Show only the Assigned section
+        /// Show only a specific queue section (by saved search name)
         #[arg(long)]
-        assigned: bool,
-        /// Show only the Review Requested section
-        #[arg(long)]
-        review_requested: bool,
+        section: Option<String>,
     },
     /// Show thread detail
     Show { scope: String },
@@ -143,6 +140,12 @@ pub enum ToolCommand {
     },
     /// Dump full database as JSON
     Dump,
+    /// Add a saved search to the queue
+    QueueSearchAdd { name: String, query: String },
+    /// List saved searches
+    QueueSearchList,
+    /// Remove a saved search
+    QueueSearchRemove { name: String },
 }
 
 impl Cli {

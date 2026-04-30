@@ -171,8 +171,23 @@ pub struct MyQueue {
     pub updated_at: String,
 }
 
+/// A saved search query that feeds into the queue during sync.
+#[derive(Debug, toasty::Model)]
+pub struct SavedSearch {
+    #[key]
+    #[auto]
+    pub id: i32,
+
+    /// Short name for this search (e.g. "assigned_prs", "fcp_pending")
+    #[unique]
+    pub name: String,
+
+    /// GitHub search query (e.g. "assignee:@me is:open is:pr")
+    pub query: String,
+}
+
 /// Current schema version. Bump this whenever models change.
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 /// Open (or create) the database at the given path.
 /// If the schema version doesn't match, nuke all tables and recreate.
@@ -203,7 +218,8 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
             ActivityLog,
             GithubSubject,
             ThreadState,
-            MyQueue
+            MyQueue,
+            SavedSearch
         ))
         .build(driver)
         .await
@@ -214,9 +230,26 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
             .await
             .map_err(|e| anyhow::anyhow!("failed to create schema: {e}"))?;
         set_version(path)?;
+        seed_default_searches(&db).await?;
     }
 
     Ok(db)
+}
+
+async fn seed_default_searches(db: &Db) -> anyhow::Result<()> {
+    let defaults = [
+        ("assigned", "assignee:@me is:open"),
+        ("review_requested", "review-requested:@me is:open"),
+    ];
+    for (name, query) in defaults {
+        SavedSearch::create()
+            .name(name)
+            .query(query)
+            .exec(&mut db.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    Ok(())
 }
 
 enum VersionAction {

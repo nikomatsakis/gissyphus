@@ -1,6 +1,8 @@
 use toasty::Db;
 
-use crate::db::{ActivityLog, Event, GithubSubject, GithubThread, MyQueue, Note, ThreadState};
+use crate::db::{
+    ActivityLog, Event, GithubSubject, GithubThread, MyQueue, Note, SavedSearch, ThreadState,
+};
 
 /// Save or update a note at the given scope.
 pub async fn save_note(
@@ -749,4 +751,47 @@ pub async fn list_queue(db: &mut Db, reason: Option<&str>) -> anyhow::Result<Vec
             labels: serde_json::from_str(&q.labels).unwrap_or_default(),
         })
         .collect())
+}
+
+/// Add or update a saved search.
+pub async fn add_saved_search(db: &mut Db, name: &str, query: &str) -> anyhow::Result<()> {
+    let existing = SavedSearch::filter(SavedSearch::fields().name().eq(name))
+        .first()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if let Some(mut s) = existing {
+        s.update()
+            .query(query)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    } else {
+        SavedSearch::create()
+            .name(name)
+            .query(query)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    Ok(())
+}
+
+/// List all saved searches.
+pub async fn list_saved_searches(db: &mut Db) -> anyhow::Result<Vec<SavedSearch>> {
+    SavedSearch::all()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Remove a saved search by name.
+pub async fn remove_saved_search(db: &mut Db, name: &str) -> anyhow::Result<()> {
+    SavedSearch::filter(SavedSearch::fields().name().eq(name))
+        .delete()
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(())
 }
