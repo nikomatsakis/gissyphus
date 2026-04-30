@@ -51,7 +51,7 @@ gissyphus acp agent --serve
 gissyphus acp proxy
 ```
 
-When a session starts, gissyphus automatically syncs notifications and sends an initial prompt to the agent asking it to review unread activity.
+When a session starts, gissyphus automatically syncs notifications and sends an initial prompt to the agent asking it to review unread activity. See [Daily Workflow](./daily-workflow.md) for what this looks like in practice.
 
 ## Standalone MCP
 
