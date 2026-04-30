@@ -81,6 +81,7 @@ pub struct ThreadState {
     pub summary: String,
     pub read_up_to: Option<i32>,
     pub has_follow_up: bool,
+    pub snoozed_until: Option<String>,
 }
 
 #[derive(Debug, toasty::Model)]

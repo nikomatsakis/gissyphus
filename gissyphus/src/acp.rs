@@ -72,6 +72,10 @@ Use it to query GitHub notifications, manage notes, and track triage state.
    - `clear-follow-up <scope>` — clear the flag
    - `set-summary <scope> <text>` — one-liner triage status
      (e.g. "waiting on review", "merged, no action needed")
+   - `snooze <scope> <time>` — hide until a time (RFC 3339).
+     Use when the user says "I'll look at this later" or "after lunch".
+     Convert relative times to absolute RFC 3339 timestamps.
+   - `unsnooze <scope>` — remove snooze
 
 5. Use `note` for persistent rules at any scope level:
    - `note global "release-plz PRs are low priority"`

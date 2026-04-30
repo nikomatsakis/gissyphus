@@ -128,6 +128,10 @@ pub enum ToolCommand {
     ClearFollowUp { scope: String },
     /// Set per-thread triage summary
     SetSummary { scope: String, text: String },
+    /// Snooze a thread until a given time (RFC 3339 or relative like "2h", "tomorrow")
+    Snooze { scope: String, until: String },
+    /// Remove snooze from a thread
+    Unsnooze { scope: String },
     /// Show verbatim content from a GitHub URL
     ShowContent { url: String },
     /// Sync GitHub notifications into the database

@@ -778,3 +778,37 @@ async fn notifications_appear_in_queue() {
         "unread notifications should appear in queue: {out}"
     );
 }
+
+#[tokio::test]
+async fn snooze_hides_from_ls() {
+    let h = test_support::TestHarness::new();
+    let gh = FakeGitHub::start().await;
+    h.sync_once(gh.base_url()).await.unwrap();
+
+    // Snooze a thread far in the future
+    h.run(&[
+        "snooze",
+        "github:octocat/Hello-World#123",
+        "2099-01-01T00:00:00Z",
+    ])
+    .await
+    .unwrap();
+
+    // Should be hidden from ls
+    let out = h.run(&["ls"]).await.unwrap();
+    assert!(
+        !out.contains("Hello-World#123"),
+        "snoozed thread should be hidden: {out}"
+    );
+
+    // Unsnooze
+    h.run(&["unsnooze", "github:octocat/Hello-World#123"])
+        .await
+        .unwrap();
+
+    let out = h.run(&["ls"]).await.unwrap();
+    assert!(
+        out.contains("Hello-World"),
+        "unsnoozed thread should reappear: {out}"
+    );
+}

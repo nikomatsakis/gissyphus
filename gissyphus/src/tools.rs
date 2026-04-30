@@ -140,6 +140,7 @@ pub struct ActivityItem {
     pub queue_reasons: Vec<String>,
     /// True if this item came from a notification thread (vs queue-only)
     pub from_notification: bool,
+    pub snoozed_until: Option<String>,
 }
 
 /// Convert a GithubThread to its scope string: `github:owner/repo#number`
@@ -269,6 +270,7 @@ pub async fn query_activity(
                 .map(|s| s.summary.clone()),
             queue_reasons,
             from_notification: true,
+            snoozed_until: state.and_then(|s| s.snoozed_until.clone()),
         });
     }
 
@@ -325,6 +327,7 @@ pub async fn query_activity(
                         .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
                         .unwrap_or_default(),
                     from_notification: false,
+                    snoozed_until: None,
                 });
             }
         }
@@ -673,6 +676,59 @@ async fn get_or_create_thread_state(db: &mut Db, thread_id: i32) -> anyhow::Resu
         .exec(db)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Snooze a thread until a given time.
+pub async fn snooze(db: &mut Db, scope: &str, until: &str) -> anyhow::Result<String> {
+    let (owner, repo, number) = parse_thread_scope(scope)
+        .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
+    let full_repo = format!("{owner}/{repo}");
+
+    let thread = find_thread(db, &full_repo, number).await?;
+    let state = get_or_create_thread_state(db, thread.id).await?;
+    let mut state = ThreadState::get_by_id(db, &state.id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    state
+        .update()
+        .snoozed_until(Some(until.to_string()))
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    Ok(format!("Snoozed until {until}"))
+}
+
+/// Remove snooze from a thread.
+pub async fn unsnooze(db: &mut Db, scope: &str) -> anyhow::Result<String> {
+    let (owner, repo, number) = parse_thread_scope(scope)
+        .ok_or_else(|| anyhow::anyhow!("invalid thread scope: {scope}"))?;
+    let full_repo = format!("{owner}/{repo}");
+
+    let thread = find_thread(db, &full_repo, number).await?;
+    let state = get_or_create_thread_state(db, thread.id).await?;
+    let mut state = ThreadState::get_by_id(db, &state.id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    state
+        .update()
+        .snoozed_until(None::<String>)
+        .exec(db)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    Ok("Unsnooze".to_string())
+}
+
+/// Check if a thread is currently snoozed.
+pub fn is_snoozed(snoozed_until: Option<&str>) -> bool {
+    match snoozed_until {
+        None => false,
+        Some(until) => {
+            let now = chrono::Utc::now().to_rfc3339();
+            until > now.as_str()
+        }
+    }
 }
 
 /// Count unread events for a thread (events with id > read_up_to).

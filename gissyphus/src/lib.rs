@@ -51,6 +51,10 @@ impl Gissyphus {
                 let items: Vec<_> = items
                     .into_iter()
                     .filter(|t| {
+                        // Hide snoozed items by default
+                        if tools::is_snoozed(t.snoozed_until.as_deref()) {
+                            return false;
+                        }
                         if *unread && t.unread_events == 0 {
                             return false;
                         }
@@ -282,6 +286,14 @@ impl Gissyphus {
             }
             ToolCommand::SetSummary { scope, text } => {
                 let msg = tools::set_summary(&mut self.db, scope, text).await?;
+                Ok(format!("{msg}\n"))
+            }
+            ToolCommand::Snooze { scope, until } => {
+                let msg = tools::snooze(&mut self.db, scope, until).await?;
+                Ok(format!("{msg}\n"))
+            }
+            ToolCommand::Unsnooze { scope } => {
+                let msg = tools::unsnooze(&mut self.db, scope).await?;
                 Ok(format!("{msg}\n"))
             }
             ToolCommand::ShowContent { url } => {
@@ -571,6 +583,11 @@ fn format_item(t: &tools::ActivityItem) -> String {
         " ".to_string()
     };
     let follow_up = if t.has_follow_up { " ⚑" } else { "" };
+    let snoozed = if tools::is_snoozed(t.snoozed_until.as_deref()) {
+        format!(" 💤→{}", t.snoozed_until.as_deref().unwrap_or(""))
+    } else {
+        String::new()
+    };
     let status = t
         .subject_status
         .as_deref()
@@ -592,7 +609,7 @@ fn format_item(t: &tools::ActivityItem) -> String {
         format!(" {{{}}}", t.labels.join(", "))
     };
     format!(
-        "{unread} {}/{num} {} [{}]{status}{follow_up}{labels}{summary}{note}\n",
+        "{unread} {}/{num} {} [{}]{status}{follow_up}{snoozed}{labels}{summary}{note}\n",
         t.repo, t.subject_title, t.reason
     )
 }
