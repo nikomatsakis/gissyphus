@@ -179,24 +179,27 @@ pub struct SavedSearch {
 const SCHEMA_VERSION: i32 = 7;
 
 /// Open (or create) the database at the given path.
-/// If the schema version doesn't match, nuke all tables and recreate.
+/// If the schema version is old, backs up the old file and migrates data.
 pub async fn open(path: &Path) -> anyhow::Result<Db> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
 
-    let needs_create = if path.exists() {
-        let action = check_version(path)?;
-        match action {
-            VersionAction::Current => false,
-            VersionAction::NukeAndRecreate => {
-                std::fs::remove_file(path)?;
-                true
-            }
-        }
+    let action = if path.exists() {
+        check_version(path)?
     } else {
-        true
+        OpenAction::Fresh
     };
+
+    match action {
+        OpenAction::Current => {}
+        OpenAction::Fresh => {
+            create_fresh(path).await?;
+        }
+        OpenAction::Migrate { from_version } => {
+            migrate(path, from_version).await?;
+        }
+    }
 
     let driver = Sqlite::open(path);
     let db = Db::builder()
@@ -214,15 +217,214 @@ pub async fn open(path: &Path) -> anyhow::Result<Db> {
         .await
         .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;
 
-    if needs_create {
-        db.push_schema()
-            .await
-            .map_err(|e| anyhow::anyhow!("failed to create schema: {e}"))?;
-        set_version(path)?;
-        seed_default_searches(&db).await?;
+    Ok(db)
+}
+
+/// Create a fresh database with the current schema.
+async fn create_fresh(path: &Path) -> anyhow::Result<()> {
+    let driver = Sqlite::open(path);
+    let db = Db::builder()
+        .models(toasty::models!(
+            GithubThread,
+            Event,
+            Note,
+            ActivityLog,
+            GithubSubject,
+            ThreadState,
+            MyQueue,
+            SavedSearch
+        ))
+        .build(driver)
+        .await
+        .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;
+    db.push_schema()
+        .await
+        .map_err(|e| anyhow::anyhow!("failed to create schema: {e}"))?;
+    set_version(path)?;
+    seed_default_searches(&db).await?;
+    Ok(())
+}
+
+/// Migrate from an old schema version.
+/// Backs up the old file, creates a fresh DB, copies data.
+async fn migrate(path: &Path, from_version: i32) -> anyhow::Result<()> {
+    // Back up old file
+    let backup = path.with_extension(format!("v{from_version}.db"));
+    std::fs::rename(path, &backup)?;
+    tracing::info!(
+        from = from_version,
+        to = SCHEMA_VERSION,
+        backup = %backup.display(),
+        "migrating database"
+    );
+
+    // Create fresh DB with current schema
+    create_fresh(path).await?;
+
+    // Copy data from backup
+    let old = rusqlite::Connection::open(&backup)?;
+    let new = rusqlite::Connection::open(path)?;
+
+    migrate_data(&old, &new, from_version)?;
+
+    Ok(())
+}
+
+/// Copy data from old DB to new DB.
+/// Each table is migrated individually — if a table didn't exist in the
+/// old version, it's skipped. Column mismatches are handled per-table.
+fn migrate_data(
+    old: &rusqlite::Connection,
+    new: &rusqlite::Connection,
+    _from_version: i32,
+) -> anyhow::Result<()> {
+    // Helper: check if a table exists in the old DB
+    let has_table = |name: &str| -> bool {
+        old.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name=?1",
+            [name],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    };
+
+    // Notes — most important to preserve
+    if has_table("notes") {
+        let mut stmt =
+            old.prepare("SELECT scope, summary, details, created_at, updated_at FROM notes")?;
+        let mut insert = new.prepare(
+            "INSERT INTO notes (scope, summary, details, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)"
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (scope, summary, details, created_at, updated_at) = row?;
+            insert.execute(rusqlite::params![
+                scope, summary, details, created_at, updated_at
+            ])?;
+        }
     }
 
-    Ok(db)
+    // ThreadState — triage state worth preserving
+    if has_table("thread_states") {
+        let mut stmt =
+            old.prepare("SELECT thread_id, summary, read_up_to, has_follow_up FROM thread_states")?;
+        let mut insert = new.prepare(
+            "INSERT INTO thread_states (thread_id, summary, read_up_to, has_follow_up) VALUES (?1, ?2, ?3, ?4)"
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i32>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i32>>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (thread_id, summary, read_up_to, has_follow_up) = row?;
+            insert.execute(rusqlite::params![
+                thread_id,
+                summary,
+                read_up_to,
+                has_follow_up
+            ])?;
+        }
+    }
+
+    // SavedSearch — user-configured searches
+    if has_table("saved_searchs") {
+        let mut stmt = old.prepare("SELECT name, query FROM saved_searchs")?;
+        let mut insert =
+            new.prepare("INSERT OR IGNORE INTO saved_searchs (name, query) VALUES (?1, ?2)")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (name, query) = row?;
+            insert.execute(rusqlite::params![name, query])?;
+        }
+    }
+
+    // MyQueue — curated attention list
+    if has_table("my_queues") {
+        // Handle both old (repo/number/title) and new (scope/reason) schemas
+        let has_scope: bool = old.prepare("SELECT scope FROM my_queues LIMIT 0").is_ok();
+
+        if has_scope {
+            let mut stmt =
+                old.prepare("SELECT scope, reason, auto_managed, dismissed FROM my_queues")?;
+            let mut insert = new.prepare(
+                "INSERT INTO my_queues (scope, reason, auto_managed, dismissed) VALUES (?1, ?2, ?3, ?4)"
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (scope, reason, auto_managed, dismissed) = row?;
+                insert.execute(rusqlite::params![scope, reason, auto_managed, dismissed])?;
+            }
+        }
+        // Old format (repo/number) — skip, will be repopulated by sync
+    }
+
+    // GithubThreads, Events, GithubSubjects, ActivityLog — re-fetchable,
+    // but migrate them to avoid a full re-sync
+    if has_table("github_threads") {
+        new.execute_batch(&format!(
+            "ATTACH DATABASE '{}' AS old",
+            old.path().unwrap_or("")
+        ))?;
+        // Copy tables that exist and have matching schemas
+        for table in [
+            "github_threads",
+            "events",
+            "activity_logs",
+            "github_subjects",
+        ] {
+            if has_table(table) {
+                // Get column names from new DB
+                let cols: Vec<String> = new
+                    .prepare(&format!("PRAGMA table_info({table})"))?
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                // Get column names from old DB
+                let old_cols: Vec<String> = old
+                    .prepare(&format!("PRAGMA table_info({table})"))?
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                // Only copy columns that exist in both
+                let common: Vec<&String> = cols.iter().filter(|c| old_cols.contains(c)).collect();
+                if !common.is_empty() {
+                    let col_list = common
+                        .iter()
+                        .map(|c| c.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let sql = format!(
+                        "INSERT INTO {table} ({col_list}) SELECT {col_list} FROM old.{table}"
+                    );
+                    new.execute_batch(&sql).ok(); // Best-effort
+                }
+            }
+        }
+        new.execute_batch("DETACH DATABASE old")?;
+    }
+
+    Ok(())
 }
 
 async fn seed_default_searches(db: &Db) -> anyhow::Result<()> {
@@ -241,16 +443,16 @@ async fn seed_default_searches(db: &Db) -> anyhow::Result<()> {
     Ok(())
 }
 
-enum VersionAction {
+enum OpenAction {
     Current,
-    NukeAndRecreate,
+    Fresh,
+    Migrate { from_version: i32 },
 }
 
 /// Check the schema_version table. Returns what to do.
-fn check_version(path: &Path) -> anyhow::Result<VersionAction> {
+fn check_version(path: &Path) -> anyhow::Result<OpenAction> {
     let conn = rusqlite::Connection::open(path)?;
 
-    // Check if schema_version table exists
     let table_exists: bool = conn.query_row(
         "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='schema_version'",
         [],
@@ -258,7 +460,7 @@ fn check_version(path: &Path) -> anyhow::Result<VersionAction> {
     )?;
 
     if !table_exists {
-        return Ok(VersionAction::NukeAndRecreate);
+        return Ok(OpenAction::Migrate { from_version: 0 });
     }
 
     let version: i32 = conn
@@ -268,9 +470,11 @@ fn check_version(path: &Path) -> anyhow::Result<VersionAction> {
         .unwrap_or(0);
 
     if version == SCHEMA_VERSION {
-        Ok(VersionAction::Current)
+        Ok(OpenAction::Current)
     } else {
-        Ok(VersionAction::NukeAndRecreate)
+        Ok(OpenAction::Migrate {
+            from_version: version,
+        })
     }
 }
 
