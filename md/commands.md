@@ -43,6 +43,8 @@ In ACP mode, `present-content` streams content directly to the user via `session
 | `set-follow-up <scope>` | Flag thread for user action |
 | `clear-follow-up <scope>` | Clear the flag |
 | `set-summary <scope> <text>` | One-liner triage status |
+| `snooze <scope> <time>` | Hide until time (RFC 3339) |
+| `unsnooze <scope>` | Remove snooze |
 
 ## Notes
 

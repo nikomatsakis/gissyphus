@@ -4,7 +4,7 @@
 
 `sync_once(db, base_url, progress)` does three things:
 
-1. **Poll notifications** — `GET /notifications` → upsert `github_threads`. For threads with changed `updated_at`, refresh `github_subjects` metadata (compare *before* upserting, since upsert overwrites `updated_at`).
+1. **Poll notifications** — `GET /notifications` → upsert `github_threads`. For threads with changed `updated_at`, refresh `github_subjects` metadata (compare *before* upserting, since upsert overwrites `updated_at`). Notifications from archived repos are silently skipped.
 
 2. **Add unread notifications to queue** — for each unread notification with a subject number, upsert a queue item with `reason="notification"`, `auto_managed=true`.
 

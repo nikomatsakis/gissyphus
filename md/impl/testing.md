@@ -1,6 +1,6 @@
 # Testing
 
-49 integration tests. Run with `cargo test --workspace`.
+50 integration tests. Run with `cargo test --workspace`.
 
 ## TestHarness
 
@@ -43,7 +43,7 @@ This means tests never touch real GitHub. The `Gissyphus` struct stores the base
 - **Schema versioning** — fresh DB, current version no-op, old version recreated, missing version table
 - **Notes** — CRUD, per-scope isolation, upsert, with-parents ancestor lookup
 - **Sync** — upsert threads, no duplicates, subject auto-fetch
-- **Triage** — mark-read waterline, follow-up toggle, set-summary, unread count
+- **Triage** — mark-read waterline, follow-up toggle, set-summary, unread count, snooze hides from ls
 - **Filters** — --unread, --follow-up, --status, --reason, --label, combined AND
 - **Queue** — sync populates, no duplicates on resync, filter by reason, add/dismiss/remove, dismiss prevents re-add, notifications appear
 - **Show-content** — comment URL, issue body URL, review comment URL, review URL, invalid URL error

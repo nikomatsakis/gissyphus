@@ -63,6 +63,7 @@ Per-thread triage state. Created lazily on first triage action.
 | summary | String | Agent's one-liner triage status |
 | read_up_to | Option\<i32\> | Event ID waterline |
 | has_follow_up | bool | User needs to take action |
+| snoozed_until | Option\<String\> | Hidden from ls until this time (RFC 3339) |
 
 `read_up_to` is an event ID waterline: events with `id > read_up_to` are "unread". This works because event auto-increment IDs reflect chronological order (events are only inserted during forward-moving fetches).
 

@@ -62,6 +62,8 @@ Two tools registered on the MCP server:
 - Streams it to the user via an `mpsc` channel → `session/update` notifications (ACP mode)
 - Returns it directly in the tool result (standalone MCP / CLI)
 
+The CLI command is `show-content` (same functionality, no streaming). The MCP tool is named `present-content` to signal to the agent that the content goes directly to the human — the agent won't see it in the tool result, only a confirmation.
+
 The channel is created per-session in `acp.rs` and passed to the MCP server builder.
 
 ## ACP proxy: PendingInit
