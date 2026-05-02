@@ -48,6 +48,10 @@ cargo run -- --cmd 'kiro-cli acp' serve
 cargo test --all --workspace
 ```
 
+## Logs
+
+Runtime logs are written to `~/Library/Caches/gissyphus/gissyphus.log`.
+
 ## Current TODOs
 
 - Proxy should auto-approve its own MCP tool permissions

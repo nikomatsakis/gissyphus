@@ -2,8 +2,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use agent_client_protocol::schema::{
-    ContentBlock, ContentChunk, NewSessionRequest, PromptRequest, PromptResponse, SessionId,
-    SessionNotification, SessionUpdate, StopReason, TextContent,
+    ContentBlock, ContentChunk, NewSessionRequest, PromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate, StopReason,
+    TextContent, ToolKind,
 };
 use agent_client_protocol::{Agent, Client, Conductor, ConnectTo, Proxy};
 use tokio::sync::{Mutex, Notify};
@@ -248,6 +250,41 @@ impl ConnectTo<Conductor> for GissyphusProxy {
                                     }
                                 })
                             })
+                    }
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            // Auto-approve permission requests for gissyphus tools and non-destructive actions
+            .on_receive_request_from(
+                Agent,
+                async move |req: RequestPermissionRequest, responder, cx| {
+                    let title = req.tool_call.fields.title.as_deref().unwrap_or("");
+                    let kind = req.tool_call.fields.kind.as_ref();
+                    let auto = title.contains("@gissyphus-tools/")
+                        || matches!(
+                            kind,
+                            Some(
+                                ToolKind::Read
+                                    | ToolKind::Search
+                                    | ToolKind::Think
+                                    | ToolKind::Fetch
+                            )
+                        );
+                    if auto {
+                        if let Some(opt) = req.options.first() {
+                            info!(title, "auto-approving permission");
+                            responder.respond(RequestPermissionResponse::new(
+                                RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
+                                    opt.option_id.clone(),
+                                )),
+                            ))
+                        } else {
+                            cx.send_request_to(Client, req)
+                                .forward_response_to(responder)
+                        }
+                    } else {
+                        cx.send_request_to(Client, req)
+                            .forward_response_to(responder)
                     }
                 },
                 agent_client_protocol::on_receive_request!(),
