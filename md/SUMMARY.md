@@ -14,4 +14,5 @@
     - [Data Model](./impl/data-model.md)
     - [Queue & Sync](./impl/queue-and-sync.md)
     - [Schema Versioning](./impl/schema-versioning.md)
+    - [Web UI](./impl/web-ui.md)
     - [Testing](./impl/testing.md)

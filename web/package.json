@@ -1,0 +1,19 @@
+{
+  "name": "gissyphus-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "file:../../acp-typescript-sdk",
+    "@aws/mynah-ui": "file:../../mynah-ui"
+  },
+  "devDependencies": {
+    "@rollup/plugin-commonjs": "^28.0.3",
+    "typescript": "5.8.3",
+    "vite": "6.3.4"
+  }
+}

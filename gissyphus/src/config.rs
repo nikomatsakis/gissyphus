@@ -39,6 +39,15 @@ pub enum Command {
     },
     /// Run standalone MCP server over stdio
     Mcp,
+    /// Start the web UI server
+    Serve {
+        /// Port to listen on
+        #[arg(long, default_value_t = 3000)]
+        port: u16,
+        /// Enable debug logging in the browser console
+        #[arg(long)]
+        debug: bool,
+    },
     /// MCP-dispatchable tool commands (also available as CLI subcommands)
     #[command(flatten)]
     Tool(ToolCommand),

@@ -14,6 +14,12 @@ gissyphus/src/
   sync.rs       — sync_once (notifications + queue searches)
   acp.rs        — GissyphusProxy (ConnectTo<Conductor>), PendingInit
   mcp.rs        — MCP server: gissyphus tool + present-content tool
+  serve.rs      — axum web server, WebSocket-to-conductor bridge
+web/
+  src/main.ts      — mynah-ui + ACP client wiring
+  src/ws-stream.ts — WebSocket-to-ACP Stream adapter
+  index.html       — HTML shell + dark theme CSS variables
+  vite.config.ts   — Vite bundler config
 test-support/
   src/lib.rs         — TestHarness
   src/fake_github.rs — axum fixture server
@@ -51,6 +57,14 @@ MCP Client → Gissyphus MCP server
 ```
 
 Just the MCP server over stdio. No ACP session management.
+
+### Serve mode (web UI)
+
+```
+Browser → WebSocket → Axum → [ConductorImpl: GissyphusProxy → LLM agent]
+```
+
+Same as agent mode but the client is a browser. Axum bridges WebSocket frames to an in-memory pipe that the conductor reads/writes as ndjson. The browser runs the ACP TypeScript SDK as a `ClientSideConnection` with mynah-ui for rendering. See [Web UI](./web-ui.md) for details.
 
 ## MCP tools
 

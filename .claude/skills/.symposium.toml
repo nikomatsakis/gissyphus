@@ -1,0 +1,5 @@
+installed = [
+    "find-crate-source",
+    "rust-best-practice",
+    "toasty-guidance",
+]

@@ -4,6 +4,7 @@ mod acp;
 mod db;
 mod github;
 mod mcp;
+pub mod serve;
 mod sync;
 mod tools;
 
@@ -565,6 +566,11 @@ pub async fn run(args: &[&str]) -> anyhow::Result<String> {
                 .connect_to(stdio_byte_streams())
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
+            Ok(String::new())
+        }
+        Some(config::Command::Serve { port, debug }) => {
+            let agent_config = config::FileConfig::load(&cli)?;
+            serve::run(*port, agent_config, &db_path, *debug).await?;
             Ok(String::new())
         }
         Some(config::Command::Tool(tool_cmd)) => g.dispatch(tool_cmd).await,

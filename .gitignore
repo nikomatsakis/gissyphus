@@ -1,7 +1,6 @@
 /target
 /book
 
-.agents
-.claude
-.kiro
 gissyphus/target
+web/node_modules
+web/dist
