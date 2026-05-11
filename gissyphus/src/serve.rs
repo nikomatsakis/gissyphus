@@ -2,10 +2,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Body;
+use axum::extract::Query;
 use axum::extract::WebSocketUpgrade;
 use axum::extract::ws::{Message, WebSocket};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::Embed;
@@ -35,7 +36,9 @@ async fn static_handler(
     match Assets::get(path) {
         Some(file) => {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            let body = if path == "index.html" && state.debug {
+            let body = if (path == "index.html" || path == "chat.html" || path == "overview.html")
+                && state.debug
+            {
                 // Inject debug flag before closing </head>
                 let html = String::from_utf8_lossy(&file.data);
                 let injected = html.replace(
@@ -63,6 +66,7 @@ struct AppState {
     agent_config: config::AgentConfig,
     db_path: std::path::PathBuf,
     debug: bool,
+    db_changed_tx: tokio::sync::broadcast::Sender<()>,
 }
 
 async fn ws_handler(
@@ -70,6 +74,62 @@ async fn ws_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> Response {
     ws.on_upgrade(move |socket| handle_ws(socket, state))
+}
+
+#[derive(serde::Deserialize)]
+struct ThreadsQuery {
+    scope: Option<String>,
+}
+
+async fn threads_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    Query(query): Query<ThreadsQuery>,
+) -> Response {
+    let g = match Gissyphus::open(&state.db_path, "https://api.github.com").await {
+        Ok(g) => g,
+        Err(e) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+    };
+    let mut g = g;
+    match g.query_api(query.scope.as_deref()).await {
+        Ok((items, notes)) => {
+            let notes_json: Vec<serde_json::Value> = notes
+                .into_iter()
+                .map(|(scope, summary, details)| {
+                    serde_json::json!({ "scope": scope, "summary": summary, "details": details })
+                })
+                .collect();
+            Json(serde_json::json!({ "threads": items, "notes": notes_json })).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn events_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::response::sse::Sse<
+    impl futures_util::Stream<
+        Item = Result<axum::response::sse::Event, std::convert::Infallible>,
+    >,
+> {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+
+    let mut rx = state.db_changed_tx.subscribe();
+    let stream = async_stream::stream! {
+        loop {
+            match rx.recv().await {
+                Ok(()) => yield Ok::<_, std::convert::Infallible>(Event::default().data("changed")),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    };
+    Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(std::time::Duration::from_secs(15))
+            .text("keep-alive"),
+    )
 }
 
 async fn handle_ws(socket: WebSocket, state: AppState) {
@@ -103,6 +163,8 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
             return;
         }
     };
+    let mut g = g;
+    g.set_change_notifier(state.db_changed_tx.clone());
     let gissyphus = Arc::new(Mutex::new(g));
     let proxy = acp::GissyphusProxy::new(gissyphus);
 
@@ -179,14 +241,18 @@ pub async fn run(
     db_path: &Path,
     debug: bool,
 ) -> anyhow::Result<()> {
+    let (db_changed_tx, _) = tokio::sync::broadcast::channel::<()>(16);
     let state = AppState {
         agent_config,
         db_path: db_path.to_path_buf(),
         debug,
+        db_changed_tx,
     };
 
     let app = axum::Router::new()
         .route("/ws", get(ws_handler))
+        .route("/api/threads", get(threads_handler))
+        .route("/api/events", get(events_handler))
         .fallback(get(static_handler))
         .with_state(state);
 

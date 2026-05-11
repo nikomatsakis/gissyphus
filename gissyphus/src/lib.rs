@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 pub struct Gissyphus {
     db: Db,
     github_base_url: String,
+    change_tx: Option<tokio::sync::broadcast::Sender<()>>,
 }
 
 impl Gissyphus {
@@ -27,11 +28,29 @@ impl Gissyphus {
         Ok(Self {
             db,
             github_base_url: github_base_url.to_string(),
+            change_tx: None,
         })
+    }
+
+    /// Set a broadcast sender that fires after DB mutations.
+    pub fn set_change_notifier(&mut self, tx: tokio::sync::broadcast::Sender<()>) {
+        self.change_tx = Some(tx);
+    }
+
+    fn notify_change(&self) {
+        if let Some(tx) = &self.change_tx {
+            let _ = tx.send(());
+        }
     }
 
     /// Dispatch a tool command and return the output as a string.
     pub async fn dispatch(&mut self, cmd: &config::ToolCommand) -> anyhow::Result<String> {
+        let result = self.dispatch_inner(cmd).await;
+        self.notify_change();
+        result
+    }
+
+    async fn dispatch_inner(&mut self, cmd: &config::ToolCommand) -> anyhow::Result<String> {
         use config::ToolCommand;
         match cmd {
             ToolCommand::Ls {
@@ -137,13 +156,8 @@ impl Gissyphus {
             ToolCommand::Show { scope } => {
                 let detail =
                     tools::get_thread_detail(&mut self.db, scope, &self.github_base_url).await?;
-                let status = detail
-                    .subject_status
-                    .as_deref()
-                    .map(|s| format!(" ({s})"))
-                    .unwrap_or_default();
                 let mut out = format!(
-                    "{} {} — {} [{}]{status}\n",
+                    "{} {} — {} [{}]\n",
                     detail.repo,
                     detail
                         .subject_number
@@ -152,6 +166,9 @@ impl Gissyphus {
                     detail.subject_title,
                     detail.reason
                 );
+                if let Some(status) = &detail.subject_status {
+                    out.push_str(&format!("Status: {status}\n"));
+                }
                 if let Some(note) = &detail.note {
                     out.push_str(&format!("Note: {}\n", note.summary));
                     if !note.details.is_empty() {
@@ -423,19 +440,35 @@ impl Gissyphus {
 
     /// Run one sync cycle: poll notifications and upsert into the database.
     pub async fn sync_once(&mut self, progress: impl Fn(&str)) -> anyhow::Result<()> {
-        sync::sync_once(&mut self.db, &self.github_base_url, progress).await
+        let result = sync::sync_once(&mut self.db, &self.github_base_url, progress).await;
+        self.notify_change();
+        result
+    }
+
+    /// Query threads and notes for the REST API.
+    pub async fn query_api(
+        &mut self,
+        scope: Option<&str>,
+    ) -> anyhow::Result<(Vec<tools::ActivityItem>, Vec<(String, String, String)>)> {
+        let items = tools::query_activity(&mut self.db, scope, None).await?;
+        let notes = tools::list_notes(&mut self.db).await?;
+        let notes_out: Vec<(String, String, String)> = notes
+            .into_iter()
+            .map(|n| (n.scope, n.summary, n.details))
+            .collect();
+        Ok((items, notes_out))
     }
 
     /// Build an MCP server backed by this Gissyphus instance.
-    /// Pass `None` for standalone MCP, `Some(tx)` for ACP streaming.
+    /// Pass `None` for standalone MCP, `Some(tx)` for ACP display notifications.
     pub fn build_mcp_server<R: agent_client_protocol::Role>(
         gissyphus: Arc<Mutex<Self>>,
-        content_tx: mcp::ContentSender,
+        display_tx: mcp::DisplaySender,
     ) -> agent_client_protocol::mcp_server::McpServer<
         R,
         impl agent_client_protocol::RunWithConnectionTo<R>,
     > {
-        mcp::build_mcp_server(gissyphus, content_tx)
+        mcp::build_mcp_server(gissyphus, display_tx)
     }
 }
 

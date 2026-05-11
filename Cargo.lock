@@ -1141,6 +1141,7 @@ dependencies = [
  "agent-client-protocol-tokio",
  "agent-client-protocol-trace-viewer",
  "anyhow",
+ "async-stream",
  "axum",
  "chrono",
  "clap",

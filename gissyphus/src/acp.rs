@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use agent_client_protocol::UntypedMessage;
 use agent_client_protocol::schema::{
-    ContentBlock, ContentChunk, NewSessionRequest, PromptRequest, PromptResponse,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate, StopReason,
-    TextContent, ToolKind,
+    NewSessionRequest, PromptRequest, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
+    StopReason, ToolKind,
 };
 use agent_client_protocol::{Agent, Client, Conductor, ConnectTo, Proxy};
 use tokio::sync::{Mutex, Notify};
@@ -59,14 +59,17 @@ Use it to query GitHub notifications, manage notes, and track triage state.
    The output includes comment URLs you can pass to show-content.
 
 3. To see exact comment text, use `present-content` with a GitHub URL.
-   This tool displays content **directly to the human** — you will NOT
-   see the content in the tool result, only a confirmation. Do not
-   re-fetch, repeat, or summarize what was presented.
+   This tool displays content **directly to the human** in a separate
+   content pane — you will NOT see the content in the tool result, only
+   a confirmation. Do not re-fetch, repeat, or summarize what was presented.
    **Default behavior: present full content.** Unless the user explicitly
    asks for a summary, always use present-content to display comments
-   verbatim. The user wants to read the actual text, not your summary.
-   The show command output includes clickable URLs for each comment —
-   pass those directly to present-content.
+   verbatim. The show command output includes clickable URLs for each
+   comment — pass those directly to present-content.
+
+   Use `clear-display` to reset the content pane before presenting a new
+   set of content (e.g. switching threads or starting a new triage review).
+   Always clear before showing content for a different thread.
 
 4. After reviewing, update triage state:
    - `mark-read <scope>` — mark all current events as read
@@ -107,7 +110,45 @@ state_change, subscribed, team_mention.
 
 ## Scopes
 
-Hierarchical: `global`, `github:org`, `github:org/repo`, `github:org/repo#number`."#;
+Hierarchical: `global`, `github:org`, `github:org/repo`, `github:org/repo#number`.
+
+## Scope selection from the UI
+
+When the user selects a scope in the overview panel, you receive a message like:
+
+```
+<scope-selection>
+  <scope>github:rust-lang/rust#123</scope>
+</scope-selection>
+```
+
+When you receive this:
+1. Use `clear-display` to reset the content pane.
+2. Check notes at the selected scope and its ancestors.
+3. If it's a specific thread: use `show` then `present-content` to display
+   the thread details and recent comments. Always begin your reply with
+   a one-line summary that includes the current subject status
+   (e.g. "PR #123 is **merged**" or "Issue #456 is **closed**").
+   Surface merged/closed state up-front — it changes the priority.
+4. If it's an org or repo: summarize the notable threads in that scope
+   using `ls` with the scope prefix, and present key items.
+5. Present any existing notes/summaries you have for context.
+
+## Mark as read from the UI
+
+When the user clicks "Mark as read" on a content card, you receive:
+
+```
+<mark-as-read>
+  <scope>github:rust-lang/rust#123</scope>
+</mark-as-read>
+```
+
+When you receive this:
+1. Run `mark-read <scope>` to mark the thread as read.
+2. Pick the next likely thread of interest (e.g. next unread, next in
+   the same repo, or next queue item) and present it automatically
+   using `clear-display` then `show` + `present-content`."#;
 
 /// Tracks sessions where the initial prompt is still running.
 /// User prompts are held until the initial prompt completes.
@@ -177,33 +218,35 @@ impl ConnectTo<Conductor> for GissyphusProxy {
                         let gissyphus = gissyphus.clone();
                         let pending = pending.clone();
 
-                        // Create channel for show-content streaming
-                        let (content_tx, mut content_rx) = tokio::sync::mpsc::channel::<String>(16);
+                        // Create channel for display notifications
+                        let (display_tx, mut display_rx) =
+                            tokio::sync::mpsc::channel::<crate::mcp::DisplayMessage>(16);
 
                         let mcp = Gissyphus::build_mcp_server::<Conductor>(
                             gissyphus.clone(),
-                            Some(content_tx),
+                            Some(display_tx),
                         );
                         cx.build_session_from(req)
                             .with_mcp_server(mcp)?
                             .on_proxy_session_start(responder, async move |session_id| {
-                                // Spawn task to forward content from channel to client
+                                // Spawn task to forward display messages as custom notifications
                                 cx.spawn({
                                     let cx = cx.clone();
-                                    let session_id = session_id.clone();
                                     async move {
-                                        while let Some(text) = content_rx.recv().await {
-                                            cx.send_notification_to(
-                                                Client,
-                                                SessionNotification::new(
-                                                    session_id.clone(),
-                                                    SessionUpdate::AgentMessageChunk(
-                                                        ContentChunk::new(ContentBlock::Text(
-                                                            TextContent::new(text),
-                                                        )),
-                                                    ),
-                                                ),
-                                            )?;
+                                        while let Some(msg) = display_rx.recv().await {
+                                            let method = match &msg {
+                                                crate::mcp::DisplayMessage::PresentContent {
+                                                    ..
+                                                } => "_gissyphus/present-content",
+                                                crate::mcp::DisplayMessage::ClearDisplay => {
+                                                    "_gissyphus/clear-display"
+                                                }
+                                            };
+                                            if let Ok(notification) =
+                                                UntypedMessage::new(method, &msg)
+                                            {
+                                                cx.send_notification_to(Client, notification)?;
+                                            }
                                         }
                                         Ok(())
                                     }

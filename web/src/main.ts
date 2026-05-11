@@ -1,305 +1,150 @@
-// mynah-ui is a UMD bundle — default import gets the full namespace
-import MynahUIExports from "@aws/mynah-ui";
-const { MynahUI, ChatItemType } = MynahUIExports;
-import type { ChatPrompt } from "@aws/mynah-ui";
-import {
-  ClientSideConnection,
-  PROTOCOL_VERSION,
-  type Client,
-  type SessionNotification,
-  type RequestPermissionRequest,
-  type RequestPermissionResponse,
-} from "@agentclientprotocol/sdk";
-import { webSocketStream } from "./ws-stream";
+// Parent page entry point — WebSocket owner, message router, content pane renderer
 
-// --- Debug logging ---
-// Enabled by: --debug flag (injects window.GISSYPHUS_DEBUG) or vite dev mode
-declare global {
-  interface Window {
-    GISSYPHUS_DEBUG?: boolean;
-  }
-}
-const DEBUG = window.GISSYPHUS_DEBUG === true || import.meta.env.DEV;
+const DEBUG = (window as any).GISSYPHUS_DEBUG === true || import.meta.env.DEV;
 function dbg(...args: unknown[]) {
-  if (DEBUG) console.log("[gissyphus]", ...args);
-}
-function dbgWarn(...args: unknown[]) {
-  if (DEBUG) console.warn("[gissyphus]", ...args);
+  if (DEBUG) console.log("[main]", ...args);
 }
 
-const TAB_ID = "main";
+// --- Content pane ---
+const contentPane = document.getElementById("content-pane")!;
 
-// --- State ---
-let connection: ClientSideConnection | null = null;
-let sessionId: string | null = null;
-let promptPending = false;
-
-// Stream tracking (following Symposium patterns)
-let streamingBody = "";
-let currentMessageId: string | null = null;
-let currentStreamType: "text" | "tool" | null = null;
-const toolCallMessageIds: Record<string, string> = {}; // toolCallId → messageId
-let msgCounter = 0;
-
-function nextId(prefix: string): string {
-  return `${prefix}-${++msgCounter}`;
+function clearContentPane(): void {
+  contentPane.innerHTML = "";
+  dbg("content pane cleared");
 }
 
-/** Ensure there's an active text ANSWER_STREAM. Creates one if needed. */
-function ensureTextStream(): void {
-  if (currentStreamType === "text" && currentMessageId) return;
-  streamingBody = "";
-  const id = nextId("text");
-  dbg("new text stream:", id, "(prev:", currentStreamType, currentMessageId + ")");
-  currentMessageId = id;
-  currentStreamType = "text";
-  mynahUI.addChatItem(TAB_ID, {
-    type: ChatItemType.ANSWER_STREAM,
-    messageId: id,
-    body: "",
-  });
+function escapeHtml(s: string): string {
+  const div = document.createElement("div");
+  div.textContent = s;
+  return div.innerHTML;
 }
 
-// --- MynahUI ---
-// NOTE: never use updateStore({ chatItems }) — it destroys the DOM structure.
-// Only use addChatItem / updateLastChatAnswer / updateChatAnswerWithMessageId.
-const mynahUI = new MynahUI({
-  loadStyles: true,
-  rootSelector: "#gissyphus",
-  tabs: {
-    [TAB_ID]: {
-      isSelected: true,
-      store: {
-        tabTitle: "Gissyphus",
-        promptInputPlaceholder: "Ask gissyphus…",
-      },
-    },
-  },
-  onChatPrompt(tabId: string, prompt: ChatPrompt) {
-    if (tabId !== TAB_ID) return;
-    dbg("onChatPrompt:", prompt.prompt?.slice(0, 80));
-    sendPrompt(prompt);
-  },
-  onInBodyButtonClicked(
-    _tabId: string,
-    messageId: string,
-    action: { id: string }
-  ) {
-    dbg("button clicked:", messageId, action.id);
-    const resolve = pendingPermissions.get(messageId);
-    if (resolve) {
-      pendingPermissions.delete(messageId);
-      resolve({ outcome: { outcome: "selected", optionId: action.id } });
-    } else {
-      dbgWarn("no pending permission for messageId:", messageId);
-    }
-  },
-});
+function renderContentCard(data: {
+  url: string;
+  author: string;
+  content_type: string;
+  body: string;
+  scope: string;
+}): void {
+  const card = document.createElement("div");
+  card.className = "content-card";
 
-// --- ACP Client implementation ---
-const pendingPermissions = new Map<
-  string,
-  (resp: RequestPermissionResponse) => void
->();
+  const header = document.createElement("div");
+  header.className = "content-card-header";
+  header.innerHTML = `<a href="${escapeHtml(data.url)}" target="_blank" rel="noopener">${escapeHtml(data.content_type)} by @${escapeHtml(data.author)} ↗</a>`;
 
-const client: Client = {
-  async requestPermission(
-    params: RequestPermissionRequest
-  ): Promise<RequestPermissionResponse> {
-    dbg("requestPermission:", params.toolCall.title, "options:", params.options.length);
-    const msgId = nextId("perm");
-    const buttons = params.options.map((opt) => ({
-      id: opt.optionId,
-      text: opt.name,
-      status: (opt.kind.startsWith("allow") ? "success" : "error") as
-        | "success"
-        | "error",
-      keepCardAfterClick: false,
-    }));
-
-    mynahUI.addChatItem(TAB_ID, {
-      type: ChatItemType.ANSWER,
-      messageId: msgId,
-      body: `**Permission requested:** ${params.toolCall.title ?? "Tool call"}`,
-      buttons,
+  // Mark as read button
+  if (data.scope) {
+    const btn = document.createElement("button");
+    btn.className = "mark-read-btn";
+    btn.textContent = "Mark as read";
+    btn.addEventListener("click", () => {
+      chatIframe.contentWindow!.postMessage({
+        type: "inject-prompt",
+        text: `<mark-as-read>\n  <scope>${data.scope}</scope>\n</mark-as-read>`,
+      }, "*");
+      btn.disabled = true;
+      btn.textContent = "Marked ✓";
     });
-    currentMessageId = null;
-    currentStreamType = null;
-
-    return new Promise((resolve) => {
-      pendingPermissions.set(msgId, resolve);
-    });
-  },
-
-  async sessionUpdate(params: SessionNotification): Promise<void> {
-    const update = params.update;
-    dbg("sessionUpdate:", update.sessionUpdate);
-    switch (update.sessionUpdate) {
-      case "agent_message_chunk":
-        if (update.content.type === "text") {
-          ensureTextStream();
-          streamingBody += update.content.text;
-          mynahUI.updateLastChatAnswer(TAB_ID, {
-            body: streamingBody,
-          });
-        }
-        break;
-
-      case "tool_call": {
-        const tc = update as { toolCallId: string; title: string; status?: string };
-        dbg("tool_call:", tc.toolCallId, tc.title, tc.status);
-        const existing = toolCallMessageIds[tc.toolCallId];
-        if (existing) {
-          mynahUI.updateChatAnswerWithMessageId(TAB_ID, existing, {
-            body: `🔧 \`${tc.title}\` — ${tc.status ?? "pending"}`,
-            status: toolStatus(tc.status),
-          });
-        } else {
-          const id = nextId("tool");
-          toolCallMessageIds[tc.toolCallId] = id;
-          currentMessageId = id;
-          currentStreamType = "tool";
-          mynahUI.addChatItem(TAB_ID, {
-            type: ChatItemType.ANSWER_STREAM,
-            messageId: id,
-            body: `🔧 \`${tc.title}\` — ${tc.status ?? "pending"}`,
-            status: toolStatus(tc.status),
-          });
-        }
-        break;
-      }
-
-      case "tool_call_update": {
-        const tcu = update as { toolCallId: string; title?: string | null; status?: string | null };
-        dbg("tool_call_update:", tcu.toolCallId, tcu.status);
-        const id = toolCallMessageIds[tcu.toolCallId];
-        if (id) {
-          mynahUI.updateChatAnswerWithMessageId(TAB_ID, id, {
-            body: `🔧 \`${tcu.title ?? "Tool"}\` — ${tcu.status ?? "running"}`,
-            status: toolStatus(tcu.status),
-          });
-        } else {
-          dbgWarn("tool_call_update for unknown toolCallId:", tcu.toolCallId);
-        }
-        break;
-      }
-
-      default:
-        dbg("unhandled sessionUpdate:", update.sessionUpdate);
-    }
-  },
-};
-
-function toolStatus(
-  s: string | null | undefined
-): "info" | "success" | "error" | undefined {
-  switch (s) {
-    case "completed":
-      return "success";
-    case "failed":
-      return "error";
-    case "running":
-    case "in_progress":
-      return "info";
-    default:
-      return undefined;
+    header.appendChild(btn);
   }
+
+  const body = document.createElement("div");
+  body.className = "content-card-body";
+  body.textContent = data.body;
+
+  card.appendChild(header);
+  card.appendChild(body);
+  contentPane.appendChild(card);
+  card.scrollIntoView({ behavior: "smooth", block: "end" });
+  dbg("rendered content card:", data.content_type, "by", data.author);
 }
 
-// --- Connect ---
-async function connect() {
-  dbg("connecting...");
+// --- Iframes ---
+const chatIframe = document.getElementById("chat-iframe") as HTMLIFrameElement;
+const overviewIframe = document.getElementById("overview-iframe") as HTMLIFrameElement;
+
+// --- WebSocket + message routing ---
+async function start() {
+  dbg("opening WebSocket...");
   const wsUrl = `ws://${window.location.host}/ws`;
   const ws = new WebSocket(wsUrl);
 
   await new Promise<void>((resolve, reject) => {
-    ws.addEventListener("open", () => {
-      dbg("WebSocket open");
-      resolve();
+    ws.addEventListener("open", () => { dbg("WebSocket open"); resolve(); });
+    ws.addEventListener("error", () => reject(new Error("WebSocket failed")));
+  });
+
+  // Wait for chat iframe to signal ready
+  await new Promise<void>((resolve) => {
+    window.addEventListener("message", function handler(e) {
+      if (e.data?.type === "chat-ready") {
+        window.removeEventListener("message", handler);
+        dbg("chat iframe ready");
+        resolve();
+      }
     });
-    ws.addEventListener("error", (e) => {
-      console.error("[gissyphus] WebSocket error:", e);
-      reject(new Error("WebSocket failed"));
-    });
   });
 
-  const stream = webSocketStream(ws);
-  connection = new ClientSideConnection(() => client, stream);
-
-  dbg("initializing ACP...");
-  const initResult = await connection.initialize({
-    protocolVersion: PROTOCOL_VERSION,
-    clientCapabilities: {},
-  });
-  dbg("initialized, protocol v" + initResult.protocolVersion);
-
-  const sessionResult = await connection.newSession({
-    cwd: ".",
-    mcpServers: [],
-  });
-  sessionId = sessionResult.sessionId;
-  dbg("session:", sessionId);
-
-  mynahUI.addChatItem(TAB_ID, {
-    type: ChatItemType.ANSWER,
-    body: `Connected (protocol v${initResult.protocolVersion}). How can I help?`,
-  });
-}
-
-async function sendPrompt(prompt: ChatPrompt) {
-  if (!connection || !sessionId || promptPending) {
-    dbgWarn("sendPrompt blocked:", { connection: !!connection, sessionId, promptPending });
-    return;
-  }
-  promptPending = true;
-
-  mynahUI.addChatItem(TAB_ID, {
-    type: ChatItemType.PROMPT,
-    body: prompt.prompt ?? "",
-  });
-
-  streamingBody = "";
-  const id = nextId("text");
-  currentMessageId = id;
-  currentStreamType = "text";
-  dbg("sendPrompt: stream", id);
-  mynahUI.addChatItem(TAB_ID, {
-    type: ChatItemType.ANSWER_STREAM,
-    messageId: id,
-    body: "",
-  });
-
-  try {
-    const result = await connection.prompt({
-      sessionId,
-      prompt: [{ type: "text", text: prompt.prompt ?? "" }],
-    });
-    dbg("prompt done:", result.stopReason);
-
-    if (currentMessageId) {
-      mynahUI.endMessageStream(TAB_ID, currentMessageId, {
-        body: result.stopReason === "cancelled" ? "*Cancelled*" : undefined,
-      });
+  // Server → route to chat iframe or handle locally
+  ws.addEventListener("message", (e) => {
+    let msg: any;
+    try {
+      msg = JSON.parse(e.data as string);
+    } catch {
+      return;
     }
-  } catch (err) {
-    console.error("[gissyphus] prompt error:", err);
-    mynahUI.addChatItem(TAB_ID, {
-      type: ChatItemType.ANSWER,
-      status: "error",
-      body: `Error: ${err}`,
-    });
-  } finally {
-    currentMessageId = null;
-    currentStreamType = null;
-    promptPending = false;
-  }
+
+    // Intercept _gissyphus/* notifications
+    if (msg.method?.startsWith("_gissyphus/")) {
+      dbg("intercepted:", msg.method);
+      switch (msg.method) {
+        case "_gissyphus/present-content":
+          renderContentCard(msg.params);
+          break;
+        case "_gissyphus/clear-display":
+          clearContentPane();
+          break;
+        default:
+          dbg("unhandled _gissyphus notification:", msg.method);
+      }
+      // After agent presents content, refresh overview (notes may have changed)
+      overviewIframe.contentWindow?.postMessage({ type: "refresh-overview" }, "*");
+      return;
+    }
+
+    // Everything else → forward to chat iframe
+    chatIframe.contentWindow!.postMessage({ type: "acp-to-iframe", msg }, "*");
+  });
+
+  // Listen for messages from both iframes
+  window.addEventListener("message", (e) => {
+    // Chat iframe → forward to server
+    if (e.data?.type === "acp-from-iframe") {
+      ws.send(JSON.stringify(e.data.msg));
+      return;
+    }
+
+    // Overview iframe → scope selection → send as structured prompt to chat
+    if (e.data?.type === "scope-selected") {
+      const scope = e.data.scope as string;
+      dbg("scope selected:", scope);
+
+      // Clear the detail pane
+      clearContentPane();
+
+      // Send a structured prompt to the agent via the chat iframe
+      chatIframe.contentWindow!.postMessage({
+        type: "inject-prompt",
+        text: `<scope-selection>\n  <scope>${scope}</scope>\n</scope-selection>`,
+      }, "*");
+    }
+  });
+
+  dbg("bridge active");
 }
 
-connect().catch((err) => {
-  console.error("[gissyphus] connect() failed:", err);
-  mynahUI.addChatItem(TAB_ID, {
-    type: ChatItemType.ANSWER,
-    status: "error",
-    body: `Failed to connect: ${err.message}. Is \`gissyphus serve\` running?`,
-  });
+start().catch((err) => {
+  console.error("[main] start() failed:", err);
+  contentPane.textContent = `Failed to connect: ${err.message}`;
 });

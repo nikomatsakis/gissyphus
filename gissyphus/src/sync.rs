@@ -275,26 +275,34 @@ async fn ensure_thread_for_search_item(
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    if existing.is_some() {
-        return Ok(());
+    if existing.is_none() {
+        let now = chrono::Utc::now().to_rfc3339();
+        let synthetic_id = format!("queue:{}#{}", item.repo, item.number);
+        GithubThread::create()
+            .github_id(&synthetic_id)
+            .repo(&item.repo)
+            .subject_type(&item.kind)
+            .subject_number(Some(item.number))
+            .subject_title(&item.title)
+            .subject_url("")
+            .reason(reason)
+            .unread(false)
+            .updated_at(&item.updated_at)
+            .created_at(&now)
+            .exec(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
     }
 
-    let now = chrono::Utc::now().to_rfc3339();
-    let synthetic_id = format!("queue:{}#{}", item.repo, item.number);
-    GithubThread::create()
-        .github_id(&synthetic_id)
-        .repo(&item.repo)
-        .subject_type(&item.kind)
-        .subject_number(Some(item.number))
-        .subject_title(&item.title)
-        .subject_url("")
-        .reason(reason)
-        .unread(false)
-        .updated_at(&item.updated_at)
-        .created_at(&now)
-        .exec(db)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    // Always upsert subject metadata from search results
+    let meta = github::SubjectMetadata {
+        status: item.status.clone(),
+        author: item.author.clone(),
+        labels: item.labels.clone(),
+        draft: false,
+        assignees: vec![],
+    };
+    upsert_subject(db, &item.repo, item.number, &meta).await?;
 
     Ok(())
 }

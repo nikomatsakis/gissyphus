@@ -401,6 +401,7 @@ pub async fn fetch_content_by_url(base_url: &str, url: &str) -> anyhow::Result<F
 
 /// A search result item from the GitHub search API.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct SearchItem {
     pub repo: String,
     pub number: i32,

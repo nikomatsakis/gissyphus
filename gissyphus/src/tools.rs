@@ -245,6 +245,13 @@ pub async fn query_activity(
         let state = state_map.get(&t.id);
         let read_up_to = state.and_then(|s| s.read_up_to);
         let unread_events = count_unread(&events, t.id, read_up_to);
+        // If we've never inspected this thread (no state or no read_up_to)
+        // and GitHub says it's unread, treat it as having at least 1 unread event.
+        let unread_events = if unread_events == 0 && t.unread && read_up_to.is_none() {
+            1
+        } else {
+            unread_events
+        };
         let queue_reasons: Vec<String> = queue_map
             .get(ts.as_str())
             .map(|reasons| reasons.iter().map(|r| r.to_string()).collect())
@@ -482,22 +489,28 @@ pub async fn get_thread_detail(
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-        match existing {
-            Some(s) => Some(s.status.clone()),
-            None => {
-                // Fetch and store
-                let (owner, repo) = full_repo.split_once('/').unwrap();
-                let meta = match thread.subject_type.as_str() {
-                    "PullRequest" => {
-                        crate::github::fetch_pull_request(github_base_url, owner, repo, number)
-                            .await?
-                    }
-                    _ => crate::github::fetch_issue(github_base_url, owner, repo, number).await?,
-                };
-                let status = meta.status.clone();
-                crate::sync::upsert_subject(db, &full_repo, number, &meta).await?;
-                Some(status)
-            }
+        // Refresh subject metadata when we have no row, or when the thread
+        // has been updated since we last fetched it (status may have changed
+        // — e.g. a PR getting merged or closed).
+        let needs_refresh = match &existing {
+            None => true,
+            Some(s) => stale || s.fetched_at.as_str() < thread.updated_at.as_str(),
+        };
+
+        if needs_refresh {
+            let (owner, repo) = full_repo.split_once('/').unwrap();
+            let meta = match thread.subject_type.as_str() {
+                "PullRequest" => {
+                    crate::github::fetch_pull_request(github_base_url, owner, repo, number)
+                        .await?
+                }
+                _ => crate::github::fetch_issue(github_base_url, owner, repo, number).await?,
+            };
+            let status = meta.status.clone();
+            crate::sync::upsert_subject(db, &full_repo, number, &meta).await?;
+            Some(status)
+        } else {
+            existing.map(|s| s.status)
         }
     } else {
         None
@@ -801,7 +814,6 @@ pub struct QueueItem {
     pub scope: String,
     pub reason: String,
     pub auto_managed: bool,
-    pub dismissed: bool,
 }
 
 /// List items in the queue (non-dismissed by default).
@@ -818,7 +830,6 @@ pub async fn list_queue(db: &mut Db, reason: Option<&str>) -> anyhow::Result<Vec
             scope: q.scope.clone(),
             reason: q.reason.clone(),
             auto_managed: q.auto_managed,
-            dismissed: q.dismissed,
         })
         .collect())
 }

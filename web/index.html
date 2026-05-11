@@ -5,38 +5,154 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Gissyphus</title>
     <style>
-      * { margin: 0; padding: 0; }
-      html, body { height: 100%; background: #1e1e2e; }
-      #gissyphus { height: 100%; width: 100%; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { height: 100%; background: #1e1e2e; overflow: hidden; }
       :root {
         --vscode-font-family: system-ui, -apple-system, sans-serif;
         --vscode-font-size: 14px;
         --vscode-foreground: #cccccc;
-        --vscode-input-foreground: #cccccc;
-        --vscode-disabledForeground: #666;
         --vscode-descriptionForeground: #999;
+        --vscode-disabledForeground: #666;
         --vscode-textLink-foreground: #4daafc;
-        --vscode-sideBar-background: #1e1e2e;
         --vscode-editor-background: #181825;
+        --vscode-sideBar-background: #1e1e2e;
         --vscode-input-background: #252535;
-        --vscode-input-placeholderForeground: #666;
-        --vscode-button-background: #5b5bd6;
-        --vscode-button-foreground: #ffffff;
-        --vscode-button-hoverBackground: #6e6ede;
-        --vscode-button-secondaryBackground: #333;
-        --vscode-button-secondaryForeground: #ccc;
         --vscode-panel-border: #333;
-        --vscode-tab-border: #333;
-        --vscode-tab-activeBackground: #181825;
-        --vscode-list-activeSelectionBackground: rgba(91, 91, 214, 0.2);
-        --vscode-editorError-foreground: #f44747;
+        --vscode-button-background: #5b5bd6;
         --vscode-editor-font-family: 'SF Mono', Menlo, monospace;
         --vscode-editor-font-size: 13px;
       }
+      #layout {
+        display: flex;
+        height: 100%;
+        width: 100%;
+      }
+      .pane-iframe {
+        border: none;
+        height: 100%;
+        flex-shrink: 0;
+      }
+      #overview-iframe { width: 20%; min-width: 180px; }
+      #content-pane {
+        flex: 1;
+        height: 100%;
+        overflow-y: auto;
+        padding: 16px 24px;
+        background: var(--vscode-editor-background);
+        color: var(--vscode-foreground);
+        font-family: var(--vscode-font-family);
+        font-size: var(--vscode-font-size);
+      }
+      #content-pane:empty::after {
+        content: "Select a thread from the overview, or ask the agent to present content.";
+        color: var(--vscode-disabledForeground);
+        font-style: italic;
+      }
+      #chat-iframe { width: 30%; min-width: 200px; }
+      .divider {
+        width: 4px;
+        cursor: col-resize;
+        background: var(--vscode-panel-border);
+        flex-shrink: 0;
+      }
+      .divider:hover, .divider.dragging {
+        background: var(--vscode-button-background);
+      }
+      /* Content cards */
+      .content-card {
+        border: 1px solid var(--vscode-panel-border);
+        border-radius: 6px;
+        padding: 12px 16px;
+        margin-bottom: 12px;
+        background: var(--vscode-sideBar-background);
+      }
+      .content-card-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 12px;
+        color: var(--vscode-descriptionForeground);
+      }
+      .content-card-header a {
+        color: var(--vscode-textLink-foreground);
+        text-decoration: none;
+      }
+      .content-card-header a:hover { text-decoration: underline; }
+      .mark-read-btn {
+        margin-left: auto;
+        padding: 2px 8px;
+        font-size: 11px;
+        border: 1px solid var(--vscode-panel-border);
+        border-radius: 3px;
+        background: var(--vscode-input-background);
+        color: var(--vscode-foreground);
+        cursor: pointer;
+      }
+      .mark-read-btn:hover { background: var(--vscode-button-background); color: #fff; }
+      .mark-read-btn:disabled { opacity: 0.5; cursor: default; }
+      .content-card-body {
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+      }
+      .content-card-body a { color: var(--vscode-textLink-foreground); }
+      .content-card-body code {
+        background: var(--vscode-input-background);
+        padding: 1px 4px;
+        border-radius: 3px;
+        font-family: var(--vscode-editor-font-family);
+        font-size: var(--vscode-editor-font-size);
+      }
+      .content-card-body pre {
+        background: var(--vscode-input-background);
+        padding: 8px 12px;
+        border-radius: 4px;
+        overflow-x: auto;
+        margin: 8px 0;
+      }
+      .content-card-body pre code { background: none; padding: 0; }
     </style>
   </head>
   <body>
-    <div id="gissyphus"></div>
+    <div id="layout">
+      <iframe id="overview-iframe" class="pane-iframe" src="/overview.html"></iframe>
+      <div id="divider-left" class="divider"></div>
+      <div id="content-pane"></div>
+      <div id="divider-right" class="divider"></div>
+      <iframe id="chat-iframe" class="pane-iframe" src="/chat.html"></iframe>
+    </div>
+    <script>
+      // Resizable dividers
+      function setupDivider(dividerId, leftId, prop) {
+        const divider = document.getElementById(dividerId);
+        const leftEl = document.getElementById(leftId);
+        let dragging = false;
+        const iframes = document.querySelectorAll('iframe');
+        divider.addEventListener('mousedown', () => {
+          dragging = true;
+          divider.classList.add('dragging');
+          iframes.forEach(f => f.style.pointerEvents = 'none');
+        });
+        document.addEventListener('mousemove', (e) => {
+          if (!dragging) return;
+          const rect = leftEl.getBoundingClientRect();
+          const offset = prop === 'right'
+            ? window.innerWidth - e.clientX
+            : e.clientX;
+          const pct = (offset / window.innerWidth) * 100;
+          leftEl.style.width = Math.max(10, Math.min(50, pct)) + '%';
+        });
+        document.addEventListener('mouseup', () => {
+          if (!dragging) return;
+          dragging = false;
+          divider.classList.remove('dragging');
+          iframes.forEach(f => f.style.pointerEvents = '');
+        });
+      }
+      setupDivider('divider-left', 'overview-iframe', 'left');
+      setupDivider('divider-right', 'chat-iframe', 'right');
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

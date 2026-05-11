@@ -181,7 +181,7 @@ async fn show_fetches_subject_if_missing() {
         .get_thread_detail("github:octocat/Hello-World#123", gh.base_url())
         .await
         .unwrap();
-    assert!(out.contains("(open)"), "expected status in show: {out}");
+    assert!(out.contains("Status: open"), "expected status in show: {out}");
 }
 
 #[tokio::test]
